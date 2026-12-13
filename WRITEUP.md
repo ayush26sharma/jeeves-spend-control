@@ -25,7 +25,7 @@ One Postgres transaction per swipe:
 - **Deadline.** 250 ms per connection wait, 300 ms per lock wait, 1 s per transaction: a swipe stuck on locks is answered in under 0.7 s, though a fully stalled database can delay it. Spring enforces transaction timeouts per statement, in whole seconds; without the lock cap, a two-lock wait took 1.63 s.
 - **Velocity limits** can block legitimate bursts (subscription renewals), so they're configuration.
 - **Delivery** is at least once, deduplicated by the receiver, with no message broker.
-- **Java,** not the listed Go, Python or TypeScript: the brief said to use what I work best in.
+- **Java,** not the listed Go, Python or TypeScript: the brief said use what I work best in.
 
 ## How I used AI tools
 
