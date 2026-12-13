@@ -1,6 +1,6 @@
 # Card Spend-Control Engine — Design
 
-Date: 2026-12-13 · Author: Ayush Sharma · Status: core reviewed twice; card-testing defense and budget alerts added, for approval
+Date: 2026-12-13 · Author: Ayush Sharma · Status: approved; build plan in `docs/superpowers/plans/2026-12-13-spend-control.md`
 
 ## 1. What and why
 
@@ -187,10 +187,13 @@ network reversal carries.
 
 ### Deadline and failures
 - **Deadline.** Waiting for a database connection is capped at 0.25 s
-  (`spring.datasource.hikari.connection-timeout`, Hikari's minimum), and the transaction at 1 s
-  (`spring.transaction.default-timeout`). Including the lookup below, every swipe is answered within
-  about 1.5 s, under the ~2 s a card processor typically waits (Stripe Issuing uses 2 s). Test 8
-  proves it.
+  (`spring.datasource.hikari.connection-timeout`, Hikari's minimum). Each row-lock wait is capped at
+  0.3 s (Postgres `lock_timeout`, set on every connection). The transaction is capped at 1 s
+  (`spring.transaction.default-timeout`). The lock cap is needed because Spring applies the
+  transaction timeout to each statement in whole seconds, rounded up. Without it, a swipe that waited
+  0.6 s for its card would get a fresh second for the team row. Including the lookup below, every
+  swipe is answered within about 1.5 s, under the ~2 s a card processor typically waits (Stripe
+  Issuing uses 2 s). Test 8 proves it.
 - **On any error.** The transaction rolls back. The error is caught outside the transaction, because
   Postgres aborts a transaction after an error. The answer then comes from the stored row for that
   `networkAuthId`, handled like step 1. If no row exists, the answer is DECLINED `SYSTEM_ERROR` (not
@@ -218,7 +221,8 @@ network reversal carries.
 - `POST /cards/{id}/unfreeze` → `200` with the card.
 - `GET /alerts` → each alert with its type, attempts, last error and whether it was delivered.
 
-SQL goes through JdbcTemplate, so the queries that make this safe are visible in the code and on camera.
+SQL goes through Spring's `JdbcClient` (a thin fluent layer over JdbcTemplate), so the queries that
+make this safe are visible in the code and on camera.
 
 ## 6. Tests (real Postgres via Testcontainers, all in the default run)
 All tests except test 8 use a `local` profile: a pool of 50 connections, 5 s timeouts, and a fast
@@ -243,15 +247,18 @@ many cards, one swipe each, so velocity limits don't interfere.
    and `available ≥ 0`. Individual requests may fail (a deadlock, for example), so the check is on the
    totals, not on each request.
 8. **Deadline.** With the production settings, hold the team row from a second connection, then swipe.
-   Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged.
+   Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged. A second
+   case also holds the card row for 0.6 s, so the swipe waits on two locks. It must also be answered
+   in under 1.5 s; without the lock cap it takes ~1.6 s.
 9. **Card-testing burst.** 30 simultaneous ₹10 swipes on one card → exactly 5 pass the velocity check,
    4 `VELOCITY_LIMIT`, 1 `VELOCITY_FREEZE`, 20 `CARD_FROZEN`. The card ends FROZEN with exactly one
    card-frozen alert. After an unfreeze, the next swipe is approved.
 10. **Alerts exactly once.** After test 1's burst, there is exactly one 80% alert and one 100% alert.
     A reversal followed by another swipe that crosses 80% again raises nothing new.
-11. **Delivery through an outage.** With the receiver (a JDK `HttpServer` in the test) down, alerts stay
-    pending and their attempts rise. When it comes back, each alert is delivered and marked delivered,
-    and the receiver sees each `Idempotency-Key` at least once and processes it once.
+11. **Delivery through an outage.** While the receiver (a JDK `HttpServer` in the test) answers 503,
+    alerts stay pending and their attempts rise. When it recovers, each alert is delivered and marked
+    delivered. The receiver sees each `Idempotency-Key` at least once and processes it once. The demo
+    covers the other kind of outage, a receiver that is stopped.
 
 ## 7. Running it and deliverables
 - `docker compose up --build` starts Postgres, the app (with the `local` profile) on port 8080, and
