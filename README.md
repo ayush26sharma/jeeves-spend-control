@@ -80,7 +80,7 @@ The full design and its reasoning are in
   - Attempts 6–9 are declined. The 10th freezes the card and raises an alert.
   - An unfreeze restarts the count.
 - **Alerts exactly once.** The swipe that crosses 80% or 100% of the budget writes the alert in its own transaction, to an outbox table with a unique event key.
-  - A scheduled sender posts each alert with an `Idempotency-Key`. On failure it retries after 1 s, 2 s, 4 s and so on, up to 60 s, with no transaction open during the HTTP call.
+  - A scheduled sender posts each alert with an `Idempotency-Key`. On failure it retries after 1 s, 2 s, 4 s and so on, up to 60 s, with no transaction open during the HTTP call. The demo's `local` profile caps the wait at 1 s, so attempts climb about once a second on camera.
   - Delivery is at least once, and the receiver's dedupe makes it effectively once.
 
 **Measured:** 1,023 swipes/s through a single team row (2,000 swipes, 50 in flight), on an Apple M5 with 16 GB
@@ -98,11 +98,12 @@ RAM running Docker Desktop. That is this design's per-team ceiling; different te
 | 5 | Reversal restores the budget, is idempotent, keeps replays APPROVED | `ReversalTest` |
 | 7 | Swipes, retries and reversals in parallel: `budget − available = held` in every snapshot | `MixedLoadTest` |
 | 8 | Production settings: a swipe stuck on held rows is answered `SYSTEM_ERROR` in < 1.5 s | `DeadlineTest` |
-| 9 | 30 swipes on one card → 5 / 4 / 1 / 20, one card-frozen alert, unfreeze works | `CardTestingTest` |
+| 9 | 30 swipes on one card → 5 / 4 / 1 / 20, one card-frozen alert, unfreeze works. Swipes in flight during an unfreeze still count. | `CardTestingTest` |
 | 10 | One 80% and one 100% alert per budget, even after re-crossing | `BudgetAlertsTest`, `BudgetThresholdsTest` |
 | 11 | Alerts retry while the receiver fails and arrive once it recovers | `AlertDeliveryTest`, `AlertBackoffTest` |
 
-`SchemaTest` checks the schema's own guards. All 35 tests run in about 15 s.
+`SchemaTest` checks the schema's own guards. All 36 tests (30 against real Postgres, 6 plain unit tests) run in
+about 15 s.
 
 ## More
 

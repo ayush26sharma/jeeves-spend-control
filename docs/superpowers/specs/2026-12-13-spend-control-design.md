@@ -145,7 +145,9 @@ stored row (see "On any error" below).
   a card-frozen alert, all in the same transaction. After that, the frozen-card rule declines everything.
 - **Why the count is exact.** Step 2 locks the card row, so one card's swipes take turns. Each sees
   the attempts committed before it, and a burst can't slip extra swipes past the limit. Other cards
-  are not affected.
+  are not affected. An attempt's `created_at` is the clock time of its insert, which runs under the
+  card lock. It is not `now()`, the transaction's start. So a swipe that began before an unfreeze but
+  reached the card after it still counts.
 - **Attempts, not approvals.** Card testing is mostly declined swipes, so declines count too. Replays
   of the same `networkAuthId` return at step 1 and don't count.
 - **Unfreeze.** `POST /cards/{id}/unfreeze` sets the card back to ACTIVE and sets `velocity_since`
@@ -173,8 +175,12 @@ stored row (see "On any error" below).
     60 s, before retrying.
   - No database transaction stays open during the HTTP call.
 - **Guarantee.** Delivery is at least once, made effectively once by the receiver dropping repeats
-  of an `Idempotency-Key`. Repeats can only happen if the app stops between a successful post and
-  marking it delivered. Running several app instances is a next step: claim rows with
+  of an `Idempotency-Key`. A repeat happens whenever the sender can't be sure a post landed:
+  - the app stops after a successful post;
+  - the receiver answers after the 2 s timeout;
+  - marking the alert delivered fails.
+
+  Running several app instances is a next step: claim rows with
   `FOR UPDATE SKIP LOCKED`, while receiver dedupe already makes duplicates harmless.
 
 ### Reverse a swipe (one transaction)

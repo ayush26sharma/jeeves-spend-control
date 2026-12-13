@@ -27,6 +27,7 @@ services:
 
   alert-receiver:
     image: python:3.13-alpine
+    init: true                     # so `docker compose stop` takes effect at once on camera
     command: ["python", "-u", "/receiver.py"]
     volumes:
       - ./scripts/alert_receiver.py:/receiver.py:ro

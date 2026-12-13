@@ -29,12 +29,18 @@ public class AuthorizationRepository {
 			.optional();
 	}
 
-	/** A plain insert: a duplicate networkAuthId fails here, and its whole transaction rolls back. */
+	/**
+	 * A plain insert: a duplicate networkAuthId fails here, and its whole transaction rolls back. The time is the
+	 * clock at the insert, which runs under the card lock, not now() (the transaction's start). A swipe that started
+	 * before an unfreeze but reached the card after it still counts toward velocity.
+	 */
 	public void insert(SwipeRequest req, long teamId, AuthorizationStatus status, DeclineReason reason) {
 		jdbc.sql("""
 				INSERT INTO authorizations
-				  (network_auth_id, card_id, team_id, amount_minor, merchant_name, mcc, status, decline_reason)
-				VALUES (:id, :cardId, :teamId, :amount, :merchant, :mcc, :status, :reason)""")
+				  (network_auth_id, card_id, team_id, amount_minor, merchant_name, mcc, status, decline_reason,
+				   created_at, updated_at)
+				VALUES (:id, :cardId, :teamId, :amount, :merchant, :mcc, :status, :reason,
+				        clock_timestamp(), clock_timestamp())""")
 			.param("id", req.networkAuthId())
 			.param("cardId", req.cardId())
 			.param("teamId", teamId)

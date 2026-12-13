@@ -44,3 +44,8 @@ One line per step: what the AI produced, what was checked by hand, and what got 
 
   Every README `curl` was run against a fresh stack.
 - **Task 9, write-up.** Claude Code drafted `WRITEUP.md` from the spec, the measured numbers and this log. It took three passes to fit 549 words. Ayush rewrites it in his own voice.
+- **Code reviews (13 Dec).** Two fresh-context Claude reviewers, one on the core and one on the whole branch, found two races the tests had missed. Both reproduced, each got a test that forces it, and both were fixed:
+  - A reversal racing its swipe's commit could answer 200 without releasing money. The test forces it with a statement-level `pg_sleep` trigger.
+  - Swipes that started before an unfreeze were never counted toward velocity: 15 approvals against a limit of 5. Fixed by stamping rows with `clock_timestamp()` under the card lock.
+
+  The reviewers also caught overclaims in the docs (the deadline, "no deadlocks", the test count) and a 3 s stall in the demo.
