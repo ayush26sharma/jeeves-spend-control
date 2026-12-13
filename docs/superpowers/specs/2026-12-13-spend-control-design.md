@@ -1,6 +1,6 @@
 # Card Spend-Control Engine — Design
 
-Date: 2026-12-13 · Author: Ayush Sharma · Status: revised after the round-2 spec review, for approval
+Date: 2026-12-13 · Author: Ayush Sharma · Status: core reviewed twice; card-testing defense and budget alerts added, for approval
 
 ## 1. What and why
 
@@ -14,13 +14,22 @@ is easy. The hard part is that many cards share one team budget. If two swipes a
 moment against the last ₹1,000, only one may be approved. Getting this wrong means the company spends
 money nobody authorised.
 
-**Why this problem.** Corporate cards and spend controls are Jeeves' core product. Real-time
-approve/decline decisions are also what Ayush worked on in Jupiter Money's Risk Tech team.
+The engine also has to stop **card testing**, where fraudsters check stolen card numbers with a burst
+of small charges. And the finance admin needs **alerts** when a team is running out of budget, without
+missing any and without duplicates.
 
-**Done looks like.** One command starts the service. A demo fires 50 simultaneous ₹1,000 swipes at
-a ₹10,000 team budget. Exactly 10 are approved, the budget ends at exactly ₹0, and
-`budget − available = total approved`. A naive version, run under the same load, is shown approving
-far more.
+**Why this problem.** Corporate cards and spend controls are Jeeves' core product. Real-time
+approve/decline decisions and fraud controls are also what Ayush worked on in Jupiter Money's Risk
+Tech team.
+
+**Done looks like.** One command starts the service, and three demos run against it:
+1. **Budget burst.** 50 employees swipe ₹1,000 at the same moment against a ₹10,000 team budget.
+   Exactly 10 are approved, the budget ends at exactly ₹0, and `budget − available = total approved`.
+   A naive version, run under the same load, is shown approving far more.
+2. **Card-testing burst.** 30 simultaneous ₹10 swipes on one card. Exactly 5 get through, and the card
+   freezes itself at the 10th attempt.
+3. **Alerts.** The budget burst produces exactly one 80% alert and one 100% alert. With the alert
+   receiver stopped, alerts wait and retry, and each arrives once when it comes back.
 
 ## 2. Scope
 
@@ -28,6 +37,9 @@ far more.
 - Approve or decline a swipe, with a reason, within a deadline.
 - Spend rules: the card is not frozen, the merchant category is not blocked for the team, the amount
   is within the card's per-transaction limit, and there is enough left in the team budget.
+- Card-testing defense: a limit on attempts per card per minute, with an automatic freeze and an
+  admin unfreeze.
+- Budget alerts at 80% and 100% spent, plus an alert when a card is frozen, delivered by webhook.
 - An approved swipe puts a hold on the team budget. A reversal from the network releases the hold.
 - Safe retries: the network may send the same request more than once, and it takes effect once.
 - Proof under concurrency, through automated tests and a demo script.
@@ -38,24 +50,24 @@ far more.
   them would need budgets that can go below zero, which this design forbids.
 - A reversal that arrives before its own authorization.
 - Per-card monthly limits. These use the same pattern: a second conditional update, card row before team row.
-- Monthly budget resets, multiple currencies, real network message formats (ISO 8583), API auth,
-  UI, deployment.
+- Monthly budget resets, real network message formats (ISO 8583), API auth, UI, deployment.
 
 **Must never happen**
 - Approved holds adding up to more than a team's budget, under any mix of concurrency, retries
   and reversals.
 - An APPROVED answer for a swipe whose transaction failed.
+- More attempts getting through on one card than the velocity limit allows, however they are timed.
+- A missed alert, or the same alert raised twice.
 
 ## 3. Constraints
 - Java 21, Spring Boot, PostgreSQL, Maven wrapper. Java is Ayush's strongest stack. The job ad lists
   Go, Python and Node/TypeScript, but the Stage 2 brief says to use whatever you work best in. The
   write-up says this in one line.
 - Runs locally. Not deployed.
-- This Mac has no JDK or Docker yet. **Step 0 of the build is a timed smoke test, capped at 1 hour:**
-  install JDK 21 and a Docker runtime, then run one Testcontainers Postgres test. The recommended
-  runtime is Docker Desktop, which Testcontainers finds with no setup. Colima also works but needs
-  three environment variables and a start flag. If the hour runs out, fall back to Homebrew's
-  Postgres for tests and the demo, and ship `docker-compose.yml` only as a convenience for reviewers.
+- Toolchain: step 0 passed on 13 Dec in ~12 minutes. JDK 21 and Docker Desktop are installed, and
+  Testcontainers starts Postgres with no extra setup.
+- Build order: the core, then card-testing defense, then alerts. Each is finished and tested before
+  the next starts.
 - Repo: `~/jeeves-spend-control`, pushed to GitHub for the submission.
 - About 1.5 days, including the README, write-up and video.
 
@@ -78,28 +90,41 @@ less code to get wrong.
 ### Data (amounts are whole paise)
 - `teams(id, name, budget_minor, available_minor)`, with
   `CHECK (available_minor BETWEEN 0 AND budget_minor)` as a safety net in the schema itself.
-- `cards(id, team_id, holder_name, status ACTIVE|FROZEN, txn_limit_minor)`
+- `cards(id, team_id, holder_name, status ACTIVE|FROZEN, txn_limit_minor, velocity_since)`.
+  `velocity_since` is set on unfreeze, so attempts before it stop counting.
 - `blocked_categories(team_id, mcc)`, primary key on both columns.
 - `authorizations(network_auth_id PRIMARY KEY, card_id, team_id, amount_minor CHECK (amount_minor > 0),
-  merchant_name, mcc, status APPROVED|DECLINED|REVERSED, decline_reason, created_at, updated_at)`.
-  The network's own ID is the key, so retries and reversals from the network find the row directly.
-  `team_id` is copied from the card so a reversal always returns money to the budget it came from.
+  merchant_name, mcc, status APPROVED|DECLINED|REVERSED, decline_reason, created_at, updated_at)`,
+  indexed on `(card_id, created_at)` for the velocity count. The network's own ID is the key, so
+  retries and reversals from the network find the row directly. `team_id` is copied from the card so
+  a reversal always returns money to the budget it came from.
+- `alerts(id, event_key UNIQUE, type, payload, created_at, attempts, next_attempt_at, delivered_at,
+  last_error)`. This is the outbox: an alert row is written in the same transaction as the swipe
+  that caused it.
 
 ### Authorize a swipe (one transaction)
 Input is validated first: missing fields or `amountMinor ≤ 0` → 400.
 
 1. If `network_auth_id` already exists and has the same card, amount and category, return its
    original decision. If any of those differ, return 409.
-2. Load the card. Unknown card → DECLINED `UNKNOWN_CARD` (answered, not stored).
-3. Check the rules in order. Frozen → `CARD_FROZEN`. Blocked category → `CATEGORY_BLOCKED`.
-   Amount over the card's limit → `OVER_TRANSACTION_LIMIT`.
-4. If the rules pass, reserve the money:
+2. Lock the card: `SELECT … FROM cards WHERE id = :cardId FOR UPDATE`. Unknown card → DECLINED
+   `UNKNOWN_CARD` (answered, not stored).
+3. Frozen → `CARD_FROZEN`.
+4. Velocity check (next section): over the limit → `VELOCITY_LIMIT`, or freeze the card →
+   `VELOCITY_FREEZE`.
+5. Blocked category → `CATEGORY_BLOCKED`. Amount over the card's limit → `OVER_TRANSACTION_LIMIT`.
+6. If the rules pass, reserve the money:
    ```sql
    UPDATE teams SET available_minor = available_minor - :amount
    WHERE id = :teamId AND available_minor >= :amount
+   RETURNING budget_minor, available_minor
    ```
-   1 row updated → APPROVED. 0 rows → DECLINED `BUDGET_EXCEEDED`.
-5. Insert the authorization row, approved or declined, and commit.
+   1 row updated → APPROVED, and raise any budget alert this swipe crossed (see "Budget alerts").
+   0 rows → DECLINED `BUDGET_EXCEEDED`.
+7. Insert the authorization row, approved or declined, and commit.
+
+A swipe always locks its card before its team. Nothing locks a team and then a card, so two swipes
+can never deadlock each other.
 
 **Why it can't overspend.** The check and the deduction are the same statement. Postgres locks the
 team row, so concurrent swipes on that team take turns. After waiting, each one re-checks
@@ -109,8 +134,47 @@ justifies it, so `budget − available` always equals the sum of APPROVED amount
 
 **Why retries are safe.** The authorization row is inserted last, keyed by `network_auth_id`. If two
 copies of the same request race, the second insert fails and its whole transaction rolls back,
-including any money it reserved. It then answers from the first copy's stored row (see "On any
-error" below).
+including any money it reserved and any alert it raised. It then answers from the first copy's
+stored row (see "On any error" below).
+
+### Card-testing defense
+- **Rule.** Count this card's stored attempts (approved or declined) in the last 60 s, and since its
+  `velocity_since`, including this one. Attempts 1–5 go on to the other rules. Attempts 6–9 →
+  DECLINED `VELOCITY_LIMIT`. Attempt 10 → set the card to FROZEN, decline `VELOCITY_FREEZE`, and raise
+  a card-frozen alert, all in the same transaction. After that, the frozen-card rule declines everything.
+- **Why the count is exact.** Step 2 locks the card row, so one card's swipes take turns. Each sees
+  the attempts committed before it, and a burst can't slip extra swipes past the limit. Other cards
+  are not affected.
+- **Attempts, not approvals.** Card testing is mostly declined swipes, so declines count too. Replays
+  of the same `networkAuthId` return at step 1 and don't count.
+- **Unfreeze.** `POST /cards/{id}/unfreeze` sets the card back to ACTIVE and sets `velocity_since`
+  to now, so the burst that froze it no longer counts.
+- Limits are configuration (`spend.velocity.max-attempts=5`, `freeze-at=10`, `window=60s`). The
+  write-up covers the trade-off: tighter limits catch attacks sooner but also block legitimate bursts,
+  such as several subscription renewals at once.
+
+### Budget alerts
+- **Detection.** The reserve statement in step 6 returns the new `available_minor`. The amount before
+  this swipe is that plus the swipe's amount. The swipe crosses a threshold t (80 or 100) when spent
+  before × 100 < t × budget ≤ spent after × 100, using whole-number arithmetic. Swipes on a team take
+  turns on its row, so their before/after ranges follow one another without gaps or overlaps, and
+  exactly one swipe crosses each line. 100% means the budget is fully used (₹0 left).
+- **Recording.** The crossing swipe inserts an alert row with `event_key = 'BUDGET_80:<teamId>'` (or
+  `BUDGET_100`), using `ON CONFLICT DO NOTHING`. The row commits only if the swipe commits. The unique
+  key makes "at most once per threshold" a guarantee of the schema: if a reversal pushes spend back
+  under 80% and it crosses again, no second alert is raised. A freeze uses
+  `CARD_FROZEN:<networkAuthId>`.
+- **Delivery.** A scheduled sender runs every second. It reads due alerts (`delivered_at IS NULL AND
+  next_attempt_at <= now()`), posts each to the configured webhook URL with a 2 s timeout, and sends
+  the `event_key` as an `Idempotency-Key` header.
+  - Success: set `delivered_at`.
+  - Failure: increase `attempts`, record `last_error`, and wait 1 s, 2 s, 4 s and so on, up to
+    60 s, before retrying.
+  - No database transaction stays open during the HTTP call.
+- **Guarantee.** Delivery is at least once, made effectively once by the receiver dropping repeats
+  of an `Idempotency-Key`. Repeats can only happen if the app stops between a successful post and
+  marking it delivered. Running several app instances is a next step: claim rows with
+  `FOR UPDATE SKIP LOCKED`, while receiver dedupe already makes duplicates harmless.
 
 ### Reverse a swipe (one transaction)
 `POST /authorizations/{networkAuthId}/reverse`, keyed by the network's ID because that is what a
@@ -151,12 +215,16 @@ network reversal carries.
 - `GET /teams/{id}` → `{budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
   amounts. All three come from one SQL statement, so they share one snapshot and
   `budget − available = held` can be checked at any moment.
+- `POST /cards/{id}/unfreeze` → `200` with the card.
+- `GET /alerts` → each alert with its type, attempts, last error and whether it was delivered.
 
 SQL goes through JdbcTemplate, so the queries that make this safe are visible in the code and on camera.
 
 ## 6. Tests (real Postgres via Testcontainers, all in the default run)
-Tests 1–7 use a `local` profile: a pool of 50 connections and 5 s timeouts, so the results don't
-depend on machine speed. Test 8 uses the production settings above.
+All tests except test 8 use a `local` profile: a pool of 50 connections, 5 s timeouts, and a fast
+alert sender (100 ms poll, backoff capped at 1 s), so the results don't depend on machine speed.
+Test 8 uses the production settings above. Tests that need many swipes on one budget spread them over
+many cards, one swipe each, so velocity limits don't interfere.
 
 1. 50 ₹1,000 swipes released together from a start gate, on a ₹10,000 budget → exactly 10 approved,
    40 `BUDGET_EXCEEDED`, ₹0 available.
@@ -176,20 +244,36 @@ depend on machine speed. Test 8 uses the production settings above.
    totals, not on each request.
 8. **Deadline.** With the production settings, hold the team row from a second connection, then swipe.
    Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged.
+9. **Card-testing burst.** 30 simultaneous ₹10 swipes on one card → exactly 5 pass the velocity check,
+   4 `VELOCITY_LIMIT`, 1 `VELOCITY_FREEZE`, 20 `CARD_FROZEN`. The card ends FROZEN with exactly one
+   card-frozen alert. After an unfreeze, the next swipe is approved.
+10. **Alerts exactly once.** After test 1's burst, there is exactly one 80% alert and one 100% alert.
+    A reversal followed by another swipe that crosses 80% again raises nothing new.
+11. **Delivery through an outage.** With the receiver (a JDK `HttpServer` in the test) down, alerts stay
+    pending and their attempts rise. When it comes back, each alert is delivered and marked delivered,
+    and the receiver sees each `Idempotency-Key` at least once and processes it once.
 
 ## 7. Running it and deliverables
-- `docker compose up --build` starts Postgres and the app (with the `local` profile) on port 8080,
-  with seeded demo data: a ₹10,000 team, several active cards, a frozen card and one blocked category.
+- `docker compose up --build` starts Postgres, the app (with the `local` profile) on port 8080, and
+  a small alert receiver that prints each alert once (a Python standard-library script). Seeded demo
+  data: a ₹10,000 team with 50 active cards, a frozen card, one blocked category, and a card for the
+  card-testing demo.
 - `./mvnw test` runs the tests (needs a Docker runtime).
-- `scripts/demo.sh` resets the demo data and fires 50 concurrent swipes. It prints the approved and
-  declined counts, the final available budget, the `budget − available = held` check, and swipes per
-  second. Run with a large budget and ~2,000 swipes (still 50 at a time), it gives the per-team
-  throughput number for the write-up. The write-up names the machine it ran on, since disk speed
-  sets that cap.
-- Video: test 6 is the "before" shot, then `demo.sh` against the real API is the "after".
+- `scripts/demo.sh` runs the three demos:
+  - the budget burst, printing approved and declined counts, the final available budget, and the
+    `budget − available = held` check;
+  - the card-testing burst, printing counts by reason and the card's status;
+  - the alert outage: stop the receiver, cause an alert, show it retrying in `GET /alerts`, then
+    start the receiver and see the alert arrive once.
+
+  It also runs ~2,000 swipes against a team with a large budget, spread one per card over 2,000
+  seeded cards, and reports swipes per second through one team row. The write-up uses that number and
+  names the machine it ran on, since disk speed sets the cap.
+- Video: test 6 is the "before" shot, then the three demos against the real API.
 - `README.md` (how to run, the API, the design in brief), `WRITEUP.md` (one page max), and short notes
   on how AI tools were used, kept while building.
 
 ## 8. Left to the builder
-Package layout, migration tool (leaning Flyway), versions, exact seed values, error body format, and
-how the demo script and the mixed-load test generate their traffic.
+Package layout, migration tool (leaning Flyway), versions, exact seed values, error body format, the
+alert payload fields, how the receiver script is written, and how the demo script and the mixed-load
+test generate their traffic.
