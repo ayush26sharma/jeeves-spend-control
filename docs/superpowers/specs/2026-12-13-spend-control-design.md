@@ -69,7 +69,8 @@ Tech team.
 - Build order: the core, then card-testing defense, then alerts. Each is finished and tested before
   the next starts.
 - Repo: `~/jeeves-spend-control`, pushed to GitHub for the submission.
-- About 1.5 days, including the README, write-up and video.
+- About 1.5 days, including the README, write-up and video. If time runs short, alert delivery is cut
+  first. The plan sets the clock checkpoints.
 
 ## 4. Approach (decided: A)
 

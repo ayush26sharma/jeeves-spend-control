@@ -1,0 +1,18 @@
+# AI use log
+
+One line per step: what the AI produced, what was checked by hand, and what got corrected. The write-up's
+"How I used AI tools" section is drafted from this file.
+
+- **Design (13 Dec).** Claude Code drafted the spec.
+  - Two adversarial review rounds (devil's-advocate and naysayer) found gaps. These were fixed: a forced naive-race test, a deadline, one error rule, and a consistent team read.
+  - Scope was cut back twice, to keep the design minimal.
+- **Toolchain (13 Dec).** A timed smoke test passed in about 12 minutes: JDK 21, Docker Desktop, and one Testcontainers Postgres test.
+- **Plan (13 Dec).** Checking the real jars, rather than trusting memory, found two problems. Both are fixed in the plan, each with a test.
+  - Spring applies the transaction timeout per statement in whole seconds. So the deadline needs a Postgres `lock_timeout`.
+  - Jackson 3 silently truncates `amountMinor: 10.5` to 10.
+- **Plan review (13 Dec).** Probes in a scratch Boot 4.2 project confirmed the Boot 4 details. The review also found three problems in the plan:
+  - a 10 s JVM DNS cache that would break the alert demo on camera
+  - alert ordering by `created_at` that could flake
+  - a wrong exception name
+
+  It also added clock checkpoints and a cut order.

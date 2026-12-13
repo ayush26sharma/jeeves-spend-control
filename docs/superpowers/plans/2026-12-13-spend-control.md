@@ -66,7 +66,16 @@ If anything fails, the answer comes from the stored row, or is `DECLINED SYSTEM_
 - **Git.**
   - Work on branch `build` and merge it to `main` at the end.
   - Commit after each task. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  - Each task's commit also appends one line to `docs/ai-notes.md`: what the AI produced, what was checked by hand, and what got corrected.
   - Nothing is pushed to GitHub until Ayush says so.
+- **Clock checkpoints (IST).** If time runs short, Task 7 is cut first.
+  - Task 2 is committed by about 01:30 Mon 14 Dec.
+  - Core (Tasks 1–4) is green by Mon 12:00. If it isn't, Task 7 is cut:
+    - Alerts are still recorded exactly once and listed by `GET /alerts`, and Demo 3 shows that.
+    - Test 11, the sender and the Compose receiver are dropped.
+    - The write-up lists delivery as a next step.
+  - Decide on an extension by Mon 18:00. One can only be requested before the deadline.
+  - After Tasks 3, 5 and 7, Ayush spends 10 minutes explaining that task's code path back, without the plan open. The notes seed the video script. This doesn't pause the build.
 
 ## Review Focus
 
@@ -84,7 +93,7 @@ Dockerfile, .dockerignore, compose.yaml  Task 8
 scripts/demo.sh                          fresh stack + the three demos + throughput run (Task 8)
 scripts/Burst.java                       concurrent swipe client: `java scripts/Burst.java …` (Task 8)
 scripts/alert_receiver.py                stdlib webhook receiver, prints each alert once (Task 8)
-README.md (Task 8), WRITEUP.md (Task 9)
+README.md (Task 8), WRITEUP.md (Task 9), docs/ai-notes.md (one line per task)
 src/main/resources/
   application.yml, application-local.yml
   db/migration/V1__core.sql              teams, cards, blocked_categories, authorizations (Task 1)
@@ -396,7 +405,7 @@ The cases:
 - [ ] **Step 2: Run them and see them fail**
 
 Run: `./mvnw test -Dtest='DuplicateSwipeTest,DeadlineTest'`
-Expected: FAIL. The losing copies throw `DuplicateKeyException`, and the held rows produce `CannotAcquireLockException` escaping `authorize`.
+Expected: FAIL. The losing copies throw `DuplicateKeyException`. The held rows produce `UncategorizedSQLException` (SQLState `55P03`, lock not available) escaping `authorize`.
 
 - [ ] **Step 3: Add the rule.** Every failure goes to the same answer path as a replay:
 
@@ -600,12 +609,12 @@ final class BudgetThresholds { static List<Integer> crossed(long budgetMinor, lo
 class AlertOutbox {
   void raiseBudgetCrossings(long teamId, long budgetMinor, long availableAfterMinor, long amountMinor, String networkAuthId);
   void raiseCardFrozen(long cardId, long teamId, String networkAuthId);
-  List<AlertView> list();                       // oldest first
+  List<AlertView> list();                       // ORDER BY id: created_at is the transaction's start, so it can tie or run out of order
   record AlertView(long id, String eventKey, String type, int attempts, String lastError,
                    OffsetDateTime createdAt, OffsetDateTime nextAttemptAt, OffsetDateTime deliveredAt) {}
 }
 HTTP:     GET /alerts → List<AlertView>
-TestData: List<String> alertTypes(long teamId)   // alert types whose payload teamId matches, oldest first
+TestData: List<String> alertTypes(long teamId)   // alert types whose payload teamId matches, ORDER BY id
 ```
 
 - [ ] **Step 1: Write the failing unit test** `BudgetThresholdsTest`
@@ -703,7 +712,7 @@ Spec §5 "Budget alerts" (Delivery, Guarantee), test 11.
 
 ```java
 @ConfigurationProperties("spend.alerts") record AlertProperties(URI webhookUrl, Duration pollInterval, Duration backoffCap)
-AlertOutbox: List<PendingAlert> due(int limit)   // undelivered, next_attempt_at <= now(), oldest first; payload as text
+AlertOutbox: List<PendingAlert> due(int limit)   // undelivered, next_attempt_at <= now(), ORDER BY id; payload as text
              void markDelivered(long id)
              void markFailed(long id, String error, Duration retryIn)   // attempts + 1, last_error, next_attempt_at = now() + retryIn
              record PendingAlert(long id, String eventKey, String payload, int attempts) {}
@@ -810,8 +819,8 @@ Spec §7.
   1. **Fresh stack.** Run `docker compose down -v`, then `up --build -d`, then poll `GET /teams/1` until it answers.
   2. **Receiver down.** `docker compose stop alert-receiver`.
   3. **Demo 1.** Run `Burst … 1 50 50 100000`. Show `GET /teams/1`. Run a `psql` check (via `docker compose exec -T postgres`) that `budget − available` equals the sum of APPROVED amounts.
-  4. **Demo 3.** Show `GET /alerts` twice, 2 s apart, with attempts rising. Run `docker compose start alert-receiver` and wait 3 s. Show `GET /alerts` with the alerts delivered, then `docker compose logs --no-log-prefix alert-receiver`.
-  5. **Demo 2.** Run `Burst … 52 1 30 1000`, then use `psql` to show card 52's status and `docker compose logs` to show the receiver's CARD_FROZEN line.
+  4. **Demo 3.** Show `GET /alerts` twice, 2 s apart, with attempts rising. Run `docker compose start alert-receiver`, then poll `GET /alerts` once a second until no alert shows `"deliveredAt":null`, giving up after 20 s. A fixed wait isn't enough, because the JVM caches the stopped container's failed DNS lookup for 10 s. Show `GET /alerts` with the alerts delivered, then `docker compose logs --no-log-prefix alert-receiver`.
+  5. **Demo 2.** Run `Burst … 52 1 30 1000`, then use `psql` to show card 52's status. Run the same poll, then `docker compose logs` to show the receiver's CARD_FROZEN line.
   6. **Throughput.** Run `Burst … 1001 2000 2000 10000`.
 - [ ] **Step 6: Verify end to end**
 
@@ -855,13 +864,7 @@ Spec §1 deliverables and §7.
     - Velocity false positives, such as several subscription renewals at once.
     - The deadline settings, and why the lock cap exists.
     - One line on choosing Java over the listed Go/Python/TS.
-  - **How I used AI tools:** drafted from the git history and the design reviews:
-    - the devil's-advocate and naysayer reviews of the spec, and what they caught
-    - the toolchain smoke test
-    - test-first implementation with Claude Code
-    - what was checked by hand
-
-    Ayush rewrites it in his own voice.
+  - **How I used AI tools:** drafted from `docs/ai-notes.md`. Ayush rewrites it in his own voice.
   - **Next steps:**
     - spec §2 "Out"
     - hold expiry as the backstop for orphaned holds
