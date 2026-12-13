@@ -1,8 +1,13 @@
 package dev.spendcontrol;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
+
+import javax.sql.DataSource;
 
 import dev.spendcontrol.authorization.SwipeRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -12,8 +17,29 @@ public class TestData {
 
 	private final JdbcClient jdbc;
 
-	public TestData(JdbcClient jdbc) {
+	private final DataSource dataSource;
+
+	public TestData(JdbcClient jdbc, DataSource dataSource) {
 		this.jdbc = jdbc;
+		this.dataSource = dataSource;
+	}
+
+	/** Locks one row from a separate connection until the caller rolls that connection back. */
+	public Connection holdRow(String table, long id) throws SQLException {
+		Connection connection = dataSource.getConnection();
+		connection.setAutoCommit(false);
+		try (PreparedStatement lock = connection.prepareStatement("SELECT 1 FROM " + table + " WHERE id = ? FOR UPDATE")) {
+			lock.setLong(1, id);
+			lock.execute();
+		}
+		return connection;
+	}
+
+	/** How many database sessions are waiting for a lock right now. */
+	public int lockWaiters() {
+		return jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+			.query(Integer.class)
+			.single();
 	}
 
 	public long team(long budgetMinor) {

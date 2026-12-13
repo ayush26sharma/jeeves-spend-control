@@ -13,6 +13,8 @@ import dev.spendcontrol.budget.TeamRepository;
 import dev.spendcontrol.card.Card;
 import dev.spendcontrol.card.CardRepository;
 import dev.spendcontrol.card.CardStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,6 +23,8 @@ import org.springframework.web.server.ResponseStatusException;
 /** Approves or declines swipes (spec §5 "Authorize a swipe"). */
 @Service
 public class AuthorizationService {
+
+	private static final Logger log = LoggerFactory.getLogger(AuthorizationService.class);
 
 	private final TransactionTemplate tx;
 
@@ -38,8 +42,21 @@ public class AuthorizationService {
 		this.teams = teams;
 	}
 
+	/**
+	 * Never throws except the deliberate 409. Anything that goes wrong rolls back, and the answer then comes from
+	 * the stored row: a duplicate racing its original, a timeout, or a commit whose outcome is unknown.
+	 */
 	public SwipeResponse authorize(SwipeRequest req) {
-		return tx.execute(status -> decide(req)).orElseGet(() -> answerFromStoredRow(req));
+		try {
+			Optional<SwipeResponse> fresh = tx.execute(status -> decide(req));
+			if (fresh.isPresent()) {
+				return fresh.get();
+			}
+		}
+		catch (RuntimeException ex) { // caught outside the transaction: Postgres aborts a transaction after an error
+			log.warn("Swipe {} failed, answering from its stored row: {}", req.networkAuthId(), ex.toString());
+		}
+		return answerFromStoredRow(req);
 	}
 
 	/** Steps 1–7 in one transaction. Empty when this networkAuthId is already stored. */
@@ -77,10 +94,20 @@ public class AuthorizationService {
 		return null;
 	}
 
-	/** For a replay: the stored decision, 409 if the details differ, or SYSTEM_ERROR if nothing is stored. */
+	/**
+	 * The stored decision, 409 if the details differ, or an explicit DECLINED SYSTEM_ERROR when nothing is stored,
+	 * because a network that gets no answer may approve the swipe itself.
+	 */
 	private SwipeResponse answerFromStoredRow(SwipeRequest req) {
-		return authorizations.find(req.networkAuthId())
-			.map(stored -> replay(req, stored))
+		Optional<StoredAuthorization> stored;
+		try {
+			stored = authorizations.find(req.networkAuthId());
+		}
+		catch (RuntimeException ex) {
+			log.error("Swipe {}: the lookup failed too, answering SYSTEM_ERROR", req.networkAuthId(), ex);
+			stored = Optional.empty();
+		}
+		return stored.map(row -> replay(req, row))
 			.orElseGet(() -> SwipeResponse.declined(req.networkAuthId(), SYSTEM_ERROR));
 	}
 

@@ -21,3 +21,6 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - Verified: the burst approves exactly 10 of 50, and the naive version approves all 50.
   - Mutation check: flipping Jackson's float setting back makes the 10.5 test fail.
   - Corrected: a background security review flagged the demo database password in the production config. It moved to the local profile.
+- **Task 3, error rule and deadline.**
+  - Caught by TDD: the first version of the duplicate test passed before the fix, so it proved nothing. The copies weren't really racing while the connection pool was still filling. The test now holds the card row until all 10 copies queue behind it, and it failed with `DuplicateKeyException` before the fix.
+  - Mutation check: with Postgres `lock_timeout` turned off, the two-lock deadline case takes 1.63 s and fails. With it on, the answer comes in about 0.3 s.
