@@ -1,13 +1,17 @@
 # Production settings. The deadline values are explained in the spec, §5 "Deadline", and proven by DeadlineTest.
+# No credentials here: set SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD, or use the local profile.
 spring:
   application:
     name: spend-control
   datasource:
-    url: jdbc:postgresql://localhost:5432/spend
-    username: spend
-    password: spend
     hikari:
       connection-timeout: 250                            # ms to wait for a connection; Hikari's minimum
       connection-init-sql: "SET lock_timeout = '300ms'"  # cap on each row-lock wait
   transaction:
     default-timeout: 1s
+  jackson:
+    deserialization:
+      accept-float-as-int: false   # Jackson 3 would otherwise truncate amountMinor 10.5 to 10
+  mvc:
+    problemdetails:
+      enabled: true                # RFC 9457 error bodies

@@ -17,3 +17,7 @@ One line per step: what the AI produced, what was checked by hand, and what got 
 
   It also added clock checkpoints and a cut order.
 - **Task 1, skeleton and schema.** Claude Code generated the Boot 4.2 project and wrote `SchemaTest` first. It failed on the missing tables, then passed once `V1__core.sql` existed.
+- **Task 2, authorize a swipe.** Claude Code wrote 13 tests first, then the code: the budget burst, the naive race, policy declines and the HTTP contract.
+  - Verified: the burst approves exactly 10 of 50, and the naive version approves all 50.
+  - Mutation check: flipping Jackson's float setting back makes the 10.5 test fail.
+  - Corrected: a background security review flagged the demo database password in the production config. It moved to the local profile.

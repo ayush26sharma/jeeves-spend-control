@@ -1,8 +1,10 @@
 package dev.spendcontrol;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
+import dev.spendcontrol.authorization.SwipeRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** Creates fresh rows for each test and reads back the numbers tests assert on. */
@@ -55,6 +57,18 @@ public class TestData {
 		return jdbc.sql("SELECT available_minor FROM teams WHERE id = :id")
 			.param("id", teamId)
 			.query(Long.class)
+			.single();
+	}
+
+	/** A swipe with a fresh networkAuthId, merchant category 5734 (computer software). */
+	public static SwipeRequest swipe(long cardId, long amountMinor) {
+		return new SwipeRequest(UUID.randomUUID().toString(), cardId, amountMinor, "Test Merchant", "5734");
+	}
+
+	public int storedRows(String networkAuthId) {
+		return jdbc.sql("SELECT count(*) FROM authorizations WHERE network_auth_id = :id")
+			.param("id", networkAuthId)
+			.query(Integer.class)
 			.single();
 	}
 
