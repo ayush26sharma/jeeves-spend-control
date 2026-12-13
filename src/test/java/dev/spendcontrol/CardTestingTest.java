@@ -33,6 +33,7 @@ class CardTestingTest extends IntegrationTest {
 		assertThat(byOutcome).containsExactlyInAnyOrderEntriesOf(
 				Map.of("APPROVED", 5L, "VELOCITY_LIMIT", 4L, "VELOCITY_FREEZE", 1L, "CARD_FROZEN", 20L));
 		assertThat(data.cardStatus(card)).isEqualTo("FROZEN");
+		assertThat(data.alertTypes(team)).containsExactly("CARD_FROZEN");
 
 		// The limit is per card: the team's other card is unaffected.
 		assertThat(service.authorize(TestData.swipe(otherCard, 1_000)).decision()).isEqualTo(APPROVED);

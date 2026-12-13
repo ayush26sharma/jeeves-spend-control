@@ -27,3 +27,9 @@ One line per step: what the AI produced, what was checked by hand, and what got 
 - **Task 4, reversals, reads, mixed load.** Claude Code wrote the reversal tests (including 404s for unknown ids) and a 300-operation mixed-load test first, then the code. While 16 threads ran swipes, duplicates and reversals, a poller read the team continuously, and no snapshot broke `budget − available = held`.
 - **Task 5, card-testing defense.** Test first: 30 simultaneous ₹10 swipes on one card gave exactly 5 approved, 4 limited, 1 freeze and 20 frozen. Another card on the same team was unaffected, and an unfreeze let the next swipe through.
   - Caught by TDD: the unknown-card 404 test passed before the endpoint existed, because Spring also returns 404 for an unmapped path. The handler's 404 now carries "no such card", and the test checks for it.
+- **Task 6, alerts recorded once.** Test first:
+  - A unit test for the threshold math, including a budget where 80% isn't a whole number of paise.
+  - The 50-swipe burst raises exactly one 80% and one 100% alert, and re-crossing 80% after three reversals raises nothing.
+  - One swipe crossing both thresholds raises both.
+
+  Alerts are written in the swipe's own transaction, with a unique key per event.

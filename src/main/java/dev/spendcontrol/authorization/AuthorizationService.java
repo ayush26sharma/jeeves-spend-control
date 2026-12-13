@@ -11,7 +11,9 @@ import static dev.spendcontrol.authorization.DeclineReason.VELOCITY_LIMIT;
 
 import java.util.Optional;
 
+import dev.spendcontrol.alert.AlertOutbox;
 import dev.spendcontrol.budget.TeamRepository;
+import dev.spendcontrol.budget.TeamRepository.Reservation;
 import dev.spendcontrol.card.Card;
 import dev.spendcontrol.card.CardRepository;
 import dev.spendcontrol.card.CardStatus;
@@ -39,13 +41,16 @@ public class AuthorizationService {
 
 	private final VelocityProperties velocity;
 
+	private final AlertOutbox alerts;
+
 	public AuthorizationService(TransactionTemplate tx, AuthorizationRepository authorizations, CardRepository cards,
-			TeamRepository teams, VelocityProperties velocity) {
+			TeamRepository teams, VelocityProperties velocity, AlertOutbox alerts) {
 		this.tx = tx;
 		this.authorizations = authorizations;
 		this.cards = cards;
 		this.teams = teams;
 		this.velocity = velocity;
+		this.alerts = alerts;
 	}
 
 	/**
@@ -94,8 +99,15 @@ public class AuthorizationService {
 		}
 		Card card = found.get();
 		DeclineReason reason = brokenRule(card, req);
-		if (reason == null && teams.reserve(card.teamId(), req.amountMinor()).isEmpty()) {
-			reason = BUDGET_EXCEEDED;
+		if (reason == null) {
+			Optional<Reservation> reserved = teams.reserve(card.teamId(), req.amountMinor());
+			if (reserved.isPresent()) {
+				alerts.raiseBudgetCrossings(card.teamId(), reserved.get().budgetMinor(),
+						reserved.get().availableMinor(), req.amountMinor(), id);
+			}
+			else {
+				reason = BUDGET_EXCEEDED;
+			}
 		}
 		// Inserted last: a duplicate fails here and rolls back everything above, money included.
 		authorizations.insert(req, card.teamId(),
@@ -112,6 +124,7 @@ public class AuthorizationService {
 		int attempt = authorizations.attemptsInWindow(card.id(), velocity.window()) + 1;
 		if (attempt >= velocity.freezeAt()) {
 			cards.freeze(card.id());
+			alerts.raiseCardFrozen(card.id(), card.teamId(), req.networkAuthId());
 			return VELOCITY_FREEZE;
 		}
 		if (attempt > velocity.maxAttempts()) {

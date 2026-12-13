@@ -109,6 +109,14 @@ public class TestData {
 			.single();
 	}
 
+	/** Types of the alerts raised for this team, in the order they were recorded. */
+	public List<String> alertTypes(long teamId) {
+		return jdbc.sql("SELECT type FROM alerts WHERE (payload ->> 'teamId')::bigint = :teamId ORDER BY id")
+			.param("teamId", teamId)
+			.query(String.class)
+			.list();
+	}
+
 	public long approvedTotal(long teamId) {
 		return jdbc.sql("""
 				SELECT coalesce(sum(amount_minor), 0) FROM authorizations
