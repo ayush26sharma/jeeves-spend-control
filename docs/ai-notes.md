@@ -36,3 +36,10 @@ One line per step: what the AI produced, what was checked by hand, and what got 
 - **Task 7, alert delivery.** Test first: a unit test for the backoff (including an overflow guard), then a delivery test against a JDK test receiver switched to answer 503.
   - The alert stayed pending with rising attempts, then arrived once the receiver recovered, processed once by its Idempotency-Key.
   - The full suite of 34 tests runs in about 13 s.
+- **Task 8, demo stack.** Claude Code wrote the Dockerfile, Compose file, seed, Python receiver, Java load client and `demo.sh`. The first end-to-end run passed in 39 s:
+  - Demo 1: 10/40, ₹0 left, balance check true.
+  - Demo 3: alerts retried while the receiver was down. They were delivered once, about 10 s after it restarted, which is the JVM DNS cache the plan review predicted.
+  - Demo 2: 5/4/1/20, card frozen, alert delivered.
+  - Throughput: 1,023 swipes/s through one team row on an Apple M5.
+
+  Every README `curl` was run against a fresh stack.
