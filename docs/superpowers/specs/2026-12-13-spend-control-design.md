@@ -192,9 +192,11 @@ network reversal carries.
   0.3 s (Postgres `lock_timeout`, set on every connection). The transaction is capped at 1 s
   (`spring.transaction.default-timeout`). The lock cap is needed because Spring applies the
   transaction timeout to each statement in whole seconds, rounded up. Without it, a swipe that waited
-  0.6 s for its card would get a fresh second for the team row. Including the lookup below, every
-  swipe is answered within about 1.5 s, under the ~2 s a card processor typically waits (Stripe
-  Issuing uses 2 s). Test 8 proves it.
+  0.6 s for its card would get a fresh second for the team row. Including the lookup below, a swipe
+  stuck behind held rows is answered within about 1.5 s, under the ~2 s a card processor typically
+  waits (Stripe Issuing uses 2 s). Test 8 proves it, measuring 0.3–0.6 s. A database that stops
+  responding altogether can still delay the answer, because that lookup and the commit have no
+  timeout of their own. The network's own timeout and hold expiry cover that case.
 - **On any error.** The transaction rolls back. The error is caught outside the transaction, because
   Postgres aborts a transaction after an error. The answer then comes from the stored row for that
   `networkAuthId`, handled like step 1. If no row exists, the answer is DECLINED `SYSTEM_ERROR` (not
@@ -249,8 +251,9 @@ many cards, one swipe each, so velocity limits don't interfere.
    totals, not on each request.
 8. **Deadline.** With the production settings, hold the team row from a second connection, then swipe.
    Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged. A second
-   case also holds the card row for 0.6 s, so the swipe waits on two locks. It must also be answered
-   in under 1.5 s; without the lock cap it takes ~1.6 s.
+   case also holds the card row for 0.6 s. With the lock cap the swipe gives up on the card after
+   0.3 s. Without it, the swipe would wait for the card, get a fresh second for the team row, and
+   answer at ~1.6 s. It must also be answered in under 1.5 s.
 9. **Card-testing burst.** 30 simultaneous ₹10 swipes on one card → exactly 5 pass the velocity check,
    4 `VELOCITY_LIMIT`, 1 `VELOCITY_FREEZE`, 20 `CARD_FROZEN`. The card ends FROZEN with exactly one
    card-frozen alert. After an unfreeze, the next swipe is approved.

@@ -73,7 +73,8 @@ The full design and its reasoning are in
   - It then answers from the stored row. A replay always gets the original decision.
 - **One error rule, inside the deadline.** Any failure rolls back and is caught outside the transaction.
   - The answer then comes from the stored row if there is one. Otherwise it is an explicit `DECLINED SYSTEM_ERROR`, because a network that gets no answer may approve the swipe itself.
-  - Waits are capped: 250 ms for a connection, 300 ms per row lock (Postgres `lock_timeout`), and 1 s for the transaction. Every swipe is answered within about 1.5 s.
+  - Waits are capped: 250 ms for a connection, 300 ms per row lock (Postgres `lock_timeout`), and 1 s for the transaction. A swipe stuck behind held rows is answered `SYSTEM_ERROR` in 0.3–0.6 s (test 8).
+  - A database that stops responding altogether can still delay an answer, because the fallback lookup and the commit have no timeout of their own.
 - **Card testing.** A swipe locks its card row before its team row, always, so swipes can't deadlock each other.
   - With the card locked, counting the card's attempts in the last 60 s is exact.
   - Attempts 6–9 are declined. The 10th freezes the card and raises an alert.
@@ -101,7 +102,7 @@ RAM running Docker Desktop. That is this design's per-team ceiling; different te
 | 10 | One 80% and one 100% alert per budget, even after re-crossing | `BudgetAlertsTest`, `BudgetThresholdsTest` |
 | 11 | Alerts retry while the receiver fails and arrive once it recovers | `AlertDeliveryTest`, `AlertBackoffTest` |
 
-`SchemaTest` checks the schema's own guards. All 34 tests run in about 15 s.
+`SchemaTest` checks the schema's own guards. All 35 tests run in about 15 s.
 
 ## More
 

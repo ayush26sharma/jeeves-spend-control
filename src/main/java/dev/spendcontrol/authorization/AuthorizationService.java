@@ -76,14 +76,16 @@ public class AuthorizationService {
 	 */
 	public StoredAuthorization reverse(String networkAuthId) {
 		return tx.execute(status -> {
-			authorizations.markReversed(networkAuthId)
-				.ifPresent(reversal -> teams.release(reversal.teamId(), reversal.amountMinor()));
+			// Look first. Each statement sees what was committed before it started, so once the row is visible
+			// here, the UPDATE below is sure to see it too, and a 200 always means REVERSED.
 			StoredAuthorization row = authorizations.find(networkAuthId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 			if (row.status() == AuthorizationStatus.DECLINED) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT, "a declined swipe holds no money to reverse");
 			}
-			return row;
+			authorizations.markReversed(networkAuthId)
+				.ifPresent(reversal -> teams.release(reversal.teamId(), reversal.amountMinor()));
+			return authorizations.find(networkAuthId).orElseThrow();
 		});
 	}
 

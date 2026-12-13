@@ -44,9 +44,10 @@ class DeadlineTest {
 	}
 
 	/**
-	 * The card row is held for 600 ms and the team row throughout. Spring applies the 1 s transaction timeout to
-	 * each statement in whole seconds, rounded up, so without the lock_timeout cap the team-row wait would get a
-	 * fresh second and the answer would come at about 1.6 s.
+	 * The card row is held for 600 ms and the team row throughout. With the lock_timeout cap the swipe gives up on
+	 * the card after 0.3 s. Without it, Spring's 1 s transaction timeout applies to each statement in whole
+	 * seconds, rounded up: the swipe would wait for the card, then get a fresh second for the team row, and answer
+	 * at about 1.6 s.
 	 */
 	@Test
 	void twoLockWaitsAreAnsweredInTime() throws Exception {

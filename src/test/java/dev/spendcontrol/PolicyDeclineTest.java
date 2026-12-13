@@ -65,7 +65,9 @@ class PolicyDeclineTest extends IntegrationTest {
 	}
 
 	private void assertDeclined(SwipeRequest swipe, DeclineReason reason) {
-		assertThat(service.authorize(swipe)).isEqualTo(SwipeResponse.declined(swipe.networkAuthId(), reason));
+		SwipeResponse declined = SwipeResponse.declined(swipe.networkAuthId(), reason);
+		assertThat(service.authorize(swipe)).isEqualTo(declined);
+		assertThat(service.authorize(swipe)).isEqualTo(declined); // a replay keeps the decline: never an approval
 		assertThat(jdbc.sql("SELECT status, decline_reason FROM authorizations WHERE network_auth_id = :id")
 			.param("id", swipe.networkAuthId())
 			.query()

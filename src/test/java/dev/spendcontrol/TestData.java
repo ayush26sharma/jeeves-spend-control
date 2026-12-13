@@ -24,10 +24,23 @@ public class TestData {
 		this.dataSource = dataSource;
 	}
 
-	/** Locks one row from a separate connection until the caller rolls that connection back. */
-	public Connection holdRow(String table, long id) throws SQLException {
+	/** A transaction on its own connection; the caller commits or rolls it back. */
+	public Connection openTransaction() throws SQLException {
 		Connection connection = dataSource.getConnection();
 		connection.setAutoCommit(false);
+		return connection;
+	}
+
+	/** How many database sessions are inside pg_sleep right now. */
+	public int sleepingSessions() {
+		return jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep'")
+			.query(Integer.class)
+			.single();
+	}
+
+	/** Locks one row from a separate connection until the caller rolls that connection back. */
+	public Connection holdRow(String table, long id) throws SQLException {
+		Connection connection = openTransaction();
 		try (PreparedStatement lock = connection.prepareStatement("SELECT 1 FROM " + table + " WHERE id = ? FOR UPDATE")) {
 			lock.setLong(1, id);
 			lock.execute();
