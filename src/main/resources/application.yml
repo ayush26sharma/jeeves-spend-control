@@ -1,0 +1,13 @@
+# Production settings. The deadline values are explained in the spec, §5 "Deadline", and proven by DeadlineTest.
+spring:
+  application:
+    name: spend-control
+  datasource:
+    url: jdbc:postgresql://localhost:5432/spend
+    username: spend
+    password: spend
+    hikari:
+      connection-timeout: 250                            # ms to wait for a connection; Hikari's minimum
+      connection-init-sql: "SET lock_timeout = '300ms'"  # cap on each row-lock wait
+  transaction:
+    default-timeout: 1s

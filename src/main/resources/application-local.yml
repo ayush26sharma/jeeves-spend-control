@@ -1,0 +1,9 @@
+# Tests (all but DeadlineTest) and Docker Compose: roomy timeouts so results don't depend on machine speed.
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 50
+      connection-timeout: 5000
+      connection-init-sql: "SET lock_timeout = '5s'"
+  transaction:
+    default-timeout: 5s

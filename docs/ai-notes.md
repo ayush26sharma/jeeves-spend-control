@@ -16,3 +16,4 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - a wrong exception name
 
   It also added clock checkpoints and a cut order.
+- **Task 1, skeleton and schema.** Claude Code generated the Boot 4.2 project and wrote `SchemaTest` first. It failed on the missing tables, then passed once `V1__core.sql` existed.

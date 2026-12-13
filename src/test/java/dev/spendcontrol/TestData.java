@@ -1,0 +1,70 @@
+package dev.spendcontrol;
+
+import java.util.List;
+import java.util.stream.IntStream;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** Creates fresh rows for each test and reads back the numbers tests assert on. */
+public class TestData {
+
+	private final JdbcClient jdbc;
+
+	public TestData(JdbcClient jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	public long team(long budgetMinor) {
+		return jdbc.sql("""
+				INSERT INTO teams (name, budget_minor, available_minor)
+				VALUES ('Test team', :budget, :budget)
+				RETURNING id""")
+			.param("budget", budgetMinor)
+			.query(Long.class)
+			.single();
+	}
+
+	public long card(long teamId) {
+		return card(teamId, "ACTIVE", 500_000);
+	}
+
+	public long card(long teamId, String status, long txnLimitMinor) {
+		return jdbc.sql("""
+				INSERT INTO cards (team_id, holder_name, status, txn_limit_minor)
+				VALUES (:teamId, 'Test holder', :status, :limit)
+				RETURNING id""")
+			.param("teamId", teamId)
+			.param("status", status)
+			.param("limit", txnLimitMinor)
+			.query(Long.class)
+			.single();
+	}
+
+	public List<Long> cards(long teamId, int count) {
+		return IntStream.range(0, count).mapToObj(i -> card(teamId)).toList();
+	}
+
+	public void blockCategory(long teamId, String mcc) {
+		jdbc.sql("INSERT INTO blocked_categories (team_id, mcc) VALUES (:teamId, :mcc)")
+			.param("teamId", teamId)
+			.param("mcc", mcc)
+			.update();
+	}
+
+	public long available(long teamId) {
+		return jdbc.sql("SELECT available_minor FROM teams WHERE id = :id")
+			.param("id", teamId)
+			.query(Long.class)
+			.single();
+	}
+
+	public long approvedTotal(long teamId) {
+		return jdbc.sql("""
+				SELECT coalesce(sum(amount_minor), 0) FROM authorizations
+				WHERE team_id = :id AND status = 'APPROVED'""")
+			.param("id", teamId)
+			.query(Long.class)
+			.single();
+	}
+
+}
