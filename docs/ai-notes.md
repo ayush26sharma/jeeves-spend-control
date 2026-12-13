@@ -43,3 +43,4 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - Throughput: 1,023 swipes/s through one team row on an Apple M5.
 
   Every README `curl` was run against a fresh stack.
+- **Task 9, write-up.** Claude Code drafted `WRITEUP.md` from the spec, the measured numbers and this log. It took three passes to fit 549 words. Ayush rewrites it in his own voice.

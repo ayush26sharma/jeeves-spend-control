@@ -102,3 +102,9 @@ RAM running Docker Desktop. That is this design's per-team ceiling; different te
 | 11 | Alerts retry while the receiver fails and arrive once it recovers | `AlertDeliveryTest`, `AlertBackoffTest` |
 
 `SchemaTest` checks the schema's own guards. All 34 tests run in about 15 s.
+
+## More
+
+- [`WRITEUP.md`](WRITEUP.md) is the one-page write-up: problem, approach, trade-offs, AI tool use, next steps.
+- [`docs/ai-notes.md`](docs/ai-notes.md) is the log of how AI tools were used, kept while building.
+- [`docs/superpowers/plans/2026-12-13-spend-control.md`](docs/superpowers/plans/2026-12-13-spend-control.md) is the build plan.
