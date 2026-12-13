@@ -1,151 +1,141 @@
-# Corporate Card Spend-Control Engine — Design
+# Card Spend-Control Engine — Design
 
-Date: 2026-12-13 · Author: Ayush Sharma · Status: draft for approval
+Date: 2026-12-13 · Author: Ayush Sharma · Status: revised draft, for review
 
-## 1. Intent and why
+## 1. What and why
 
-This is a submission for the Jeeves Stage 2 "Vibe Coding Challenge" (Senior Backend Engineer).
-Deadline: **Tue 15 Dec 2026, ~04:57 IST** (3 days from receipt). Deliverables: code + README,
-~5 min camera+screen video (problem, why, approach, code walkthrough, live demo), 1-page write-up
-(problem, approach, decisions/trade-offs, AI tool usage, next steps).
+This is the submission for Jeeves' Stage 2 Vibe Coding Challenge (Senior Backend Engineer). It is due
+**Tue 15 Dec 2026, ~04:57 IST**. Along with the code it needs a README, a ~5-minute camera + screen video
+and a one-page write-up.
 
-**Problem.** Jeeves issues corporate cards. When an employee swipes, the card network asks the
-issuer "approve or decline?" and expects an answer within a tight latency budget. The answer must
-respect spend policy: merchant category rules, per-transaction limits, the employee's monthly limit
-and the team's monthly budget. The hard part is **concurrency**: two swipes arriving at the same
-instant against the last bit of a budget must never both be approved. Overspend is money the
-company did not authorise.
+**The problem.** When an employee swipes a company card, the card network asks the issuer to approve
+or decline, and the answer has to follow the company's spend rules. Checking the rules for one swipe
+is easy. The hard part is that many cards share one team budget. If two swipes arrive at the same
+moment against the last ₹1,000, only one may be approved. Getting this wrong means the company spends
+money nobody authorised.
 
-**Why this problem.** It is Jeeves' core product (corporate cards / spend management), and it
-continues Ayush's real-time risk decisioning work in Jupiter Money Risk Tech. A focused,
-correctness-critical backend problem fits the "feature you'd ship in your first weeks" framing.
+**Why this problem.** Corporate cards and spend controls are Jeeves' core product. Real-time
+approve/decline decisions are also what Ayush worked on in Jupiter Money's Risk Tech team.
 
-**What success looks like.** A reviewer runs one command, sees the service start, runs a demo
-script that fires many concurrent swipes at a nearly empty budget, and sees that the budget lands
-exactly at zero, never below. They also see that a naive implementation overspends under the same load.
+**Done looks like.** One command starts the service. A demo fires 50 simultaneous ₹1,000 swipes at
+a ₹10,000 team budget. Exactly 10 are approved, and the budget ends at exactly ₹0.
 
-## 2. Goals, non-goals, anti-goals
+## 2. Scope
 
-**Goals**
-- `POST /authorizations`: approve or decline a swipe in one Postgres transaction, with a reason code.
-- Policy checks: card active → merchant category (MCC) not blocked → per-transaction limit →
-  employee monthly remaining → team monthly remaining.
-- Approved swipes create a **hold** that reserves money from both the employee's and the team's budget.
-- Lifecycle: **capture** (final amount ≤ hold, difference released), **reverse/release** (full release).
-- **Idempotency**: networks retry. The same network authorization id returns the original decision
-  and never double-reserves.
-- **Never overspend** under concurrency, demonstrated by an automated test and a demo script.
-- A deliberately **naive mode** (read-then-write) to show the race on video, off by default.
-- Basic read endpoints for budgets and authorizations so the demo is visible.
+**In**
+- Approve or decline a swipe, with a reason.
+- Spend rules: the card is not frozen, the merchant category is not blocked for the team, the amount
+  is within the card's per-transaction limit, and there is enough left in the team budget.
+- An approved swipe puts a hold on the team budget. A reversal releases the hold.
+- Safe retries: the network may send the same request more than once, and it takes effect once.
+- Proof under concurrency, through automated tests and a demo script.
 
-**Non-goals (mention in write-up as "next")**
-- Real card-network protocols (ISO 8583), PCI scope, auth/security on the API.
-- Multi-currency / FX. Single currency, amounts as integer **minor units** (paise).
-- Hold expiry job, refunds after capture, partial reversals, incremental auths.
-- UI. Demo uses curl/scripts and SQL/JSON output.
-- Deployment. Runs locally via Docker Compose.
+**Out** (listed as next steps in the write-up)
+- Capture/settlement for a different final amount (tips, hotels), partial reversals, hold expiry.
+- Per-card monthly limits. These use the same pattern: a second conditional update, card row before team row.
+- Monthly budget resets, multiple currencies, real network message formats (ISO 8583), API auth,
+  UI, deployment.
 
-**Anti-goals (failure even if it "works")**
-- Any path where the sum of active holds + captures exceeds a budget.
-- Scope creep that threatens the deadline or the video. The demo must be recorded by the night of 14 Dec.
-- Code Ayush can't explain line by line in the follow-up call.
+**Must never happen**
+- Approved holds adding up to more than a team's budget, under any mix of concurrency and retries.
+- An approval when something fails. If something errors, the swipe is not approved.
 
 ## 3. Constraints
-- Stack (Ayush's decision): **Java 21 + Spring Boot 3**, **PostgreSQL 16**.
-- Machine currently has no JDK, Maven or Docker. Plan installs JDK 21 (Homebrew), uses the
-  **Maven wrapper** (`./mvnw`) and **Colima + Docker CLI + compose** for Postgres and Testcontainers.
-- Must run locally with clear README instructions. Repo: `~/jeeves-spend-control`, pushed to GitHub.
-- ~1.5 days of build time. Keep it small and readable.
+- Java 21, Spring Boot, PostgreSQL, Maven wrapper (Ayush's choice of stack).
+- Runs locally with Docker Compose. Not deployed.
+- This Mac has no JDK or Docker yet. Install `openjdk@21`, `colima`, `docker` and `docker-compose`
+  with Homebrew.
+- Repo: `~/jeeves-spend-control`, pushed to GitHub for the submission.
+- About 1.5 days, including the README, write-up and video.
 
-## 4. Approaches considered (decided: A)
+## 4. Approach (decided: A)
 
-| | Approach | Trade-off |
+| | How budget safety works | Trade-off |
 |---|---|---|
-| **A ✅** | **Postgres-only.** One DB transaction per swipe. Conditional `UPDATE ... SET remaining = remaining - :amt WHERE id = :id AND remaining >= :amt` on the employee and team budget rows, and the hold is inserted in the same transaction. | Correct by construction, few moving parts. Swipes on the same hot team budget serialize on that row. Fine at this scale, and a good trade-off to discuss. |
-| B | Redis atomic Lua check-and-decrement on the hot path, async persistence to Postgres. | Sub-ms decisions, but two sources of truth that need reconciliation. Too risky for 1.5 days. Write-up: "how I'd scale". |
-| C | Single writer per budget (Kafka partition by budget id / actor per budget). | No lock contention, but heavy infra and a harder demo. Write-up: alternative at scale. |
+| **A ✅** | Postgres only. Check and deduct in one conditional `UPDATE` inside the swipe's transaction. | Simple and correct by construction. Swipes on the same team wait their turn on its row for a few milliseconds. That's fine for any realistic team, and it's the main trade-off to discuss. |
+| B | Redis does an atomic check-and-decrement, and Postgres is written afterwards. | Faster on very busy budgets, but two sources of truth that have to be reconciled. |
+| C | One worker per budget (a Kafka partition or an actor). | No lock waits, but a lot more infrastructure. |
 
-**Ayush picked A.** B and C go into the write-up as the scaling path, with when each would be worth it
-(e.g. hot budgets, p99 targets, or sharding budgets into sub-allocations).
+A is what gets built. B and C go in the write-up as the path to scale.
 
-## 5. Design (decided parts)
+Within A, a conditional `UPDATE` beats `SELECT … FOR UPDATE` followed by a check in Java. It is one
+statement instead of lock, read, check and write, so the row stays locked for less time and there's
+less code to get wrong.
 
-### Data model (Flyway migrations)
-- `teams(id, name)`
-- `employees(id, team_id, name)`
-- `cards(id, employee_id, status ACTIVE|FROZEN, per_txn_limit_minor)`
-- `budgets(id, owner_type EMPLOYEE|TEAM, owner_id, period 'YYYY-MM', limit_minor, remaining_minor,
-  CHECK (remaining_minor >= 0))`. The CHECK constraint is a second safety net.
-- `mcc_blocks(team_id, mcc)`: blocked merchant categories per team.
-- `authorizations(id, network_auth_id UNIQUE, card_id, amount_minor, mcc, merchant,
-  status APPROVED_HOLD|CAPTURED|RELEASED|DECLINED, decline_reason, captured_minor,
-  employee_budget_id, team_budget_id, created_at, updated_at)`.
+## 5. Design
 
-### Authorization flow (one transaction)
-1. If `network_auth_id` already exists → return the stored decision (idempotent replay). The race
-   between two identical retries is settled by the UNIQUE constraint (insert-first or catch-and-reread).
-2. Load card. Run the stateless checks (frozen, MCC blocked, per-txn limit) → decline with a reason.
-3. Conditional UPDATE on the employee budget. If 0 rows updated → decline `EMPLOYEE_LIMIT`.
-4. Conditional UPDATE on the team budget. If 0 rows updated → roll back (restores the employee budget) → decline `TEAM_BUDGET`.
-5. Insert the authorization with `APPROVED_HOLD`. Commit.
+### Data (amounts are whole paise)
+- `teams(id, name, budget_minor, available_minor)`, with
+  `CHECK (available_minor BETWEEN 0 AND budget_minor)` as a safety net in the schema itself.
+- `cards(id, team_id, holder_name, status ACTIVE|FROZEN, txn_limit_minor)`
+- `blocked_categories(team_id, mcc)`, primary key on both columns.
+- `authorizations(id, network_auth_id UNIQUE, card_id, team_id, amount_minor, merchant_name, mcc,
+  status APPROVED|DECLINED|REVERSED, decline_reason, created_at, updated_at)`. `team_id` is copied
+  from the card so a reversal always returns money to the budget it came from.
 
-- **Lock ordering**: always employee budget, then team budget, to avoid deadlocks.
-- Declines are also persisted (for audit and idempotency) in a separate short transaction after rollback.
-- Isolation: READ COMMITTED is enough, because the conditional UPDATE re-checks the row under its row lock.
+### Authorize a swipe (one transaction)
+1. If `network_auth_id` already exists and has the same card, amount and category, return the stored
+   decision. If any of those differ, return 409.
+2. Load the card. Unknown card → 404.
+3. Check the rules in order. Frozen → `CARD_FROZEN`. Blocked category → `CATEGORY_BLOCKED`.
+   Amount over the card's limit → `OVER_TRANSACTION_LIMIT`.
+4. If the rules pass, reserve the money:
+   ```sql
+   UPDATE teams SET available_minor = available_minor - :amount
+   WHERE id = :teamId AND available_minor >= :amount
+   ```
+   1 row updated → APPROVED. 0 rows → DECLINED `BUDGET_EXCEEDED`.
+5. Insert the authorization row, approved or declined, and commit.
 
-### Edge-case decisions (builder's calls, approved with this doc)
-- **Same `network_auth_id`, different payload** (amount/card/MCC differ): reject with **422
-  `IDEMPOTENCY_CONFLICT`**. Store a payload fingerprint (hash of card, amount, mcc, merchant) on the
-  authorization row and compare it on replay.
-- **Contention / timeouts → fail closed.** Set Postgres `lock_timeout` (≈1s) and statement timeout on
-  the authorization transaction, with a Hikari pool of ~20. A lock or pool timeout returns **DECLINED
-  `SYSTEM_TIMEOUT`** (HTTP 200, a decision), never a 5xx, because for a card network "no answer" = decline.
-  The concurrency test asserts `approved == N` and `approved + declined == total`, and `remaining`
-  never below 0.
-- **Missing budget row** for the period → DECLINED `NO_BUDGET`.
-- **Budget period** = current month in Asia/Kolkata.
-- **Repeat capture**: same amount returns the stored result, a different amount → 409.
+**Why it can't overspend.** The check and the deduction are the same statement. Postgres locks the
+team row, so concurrent swipes on that team take turns. After waiting, each one re-checks
+`available_minor >= :amount` against the latest value. Postgres' default isolation level is enough.
 
-### Capture / release
-- `POST /authorizations/{id}/capture {amount_minor}`: requires `APPROVED_HOLD`, amount ≤ hold.
-  Releases `hold - captured` back to both budgets and sets `CAPTURED`. Idempotent on state.
-- `POST /authorizations/{id}/release`: `APPROVED_HOLD` → `RELEASED`, returns the full amount to both budgets.
-- State changes use a conditional UPDATE on `status`, so a double capture/release is a no-op or a 409.
+**Why retries are safe.** The authorization row is inserted last, under a unique `network_auth_id`.
+If two copies of the same request race, the second insert fails. Its whole transaction rolls back,
+including any money it reserved, and it returns the first copy's stored decision. The duplicate-key
+error has to be caught outside the transaction, because Postgres aborts the transaction on that error.
 
-### Naive mode (demo only)
-A separate endpoint, **`POST /demo/naive/authorizations`**, exists only when the `demo` Spring profile
-is active (on in the local compose setup, off otherwise). The real `POST /authorizations` can never
-reach the unsafe path, and the demo runs naive then safe back-to-back with no restart. The naive path
-does steps 3–4 as "SELECT remaining → check in Java → UPDATE remaining = :newValue". A small
-configurable sleep between read and write makes the race reliable for the test and the video. Under concurrency this overspends, unless the CHECK
-constraint trips. For the demo, the naive path writes an absolute value, so it shows lost updates
-(budget never goes negative but approvals exceed the limit). This shows what goes wrong without the fix.
+### Reverse a swipe (one transaction)
+1. `UPDATE authorizations SET status = 'REVERSED' WHERE id = :id AND status = 'APPROVED'`, returning
+   the team and the amount.
+2. If a row changed, add the amount back to the team's `available_minor` and commit.
+3. If no row changed: already REVERSED → return it unchanged, so a retry is safe. DECLINED → 409.
+   Unknown → 404.
+
+### When something fails
+Any error rolls the transaction back, so nothing is reserved, and the caller gets an error response.
+A card network treats no answer as a decline, so the system fails closed. Each transaction is a few
+short statements, so waits on the team row last milliseconds.
 
 ### API
-- `POST /authorizations` → `{decision: APPROVED|DECLINED, reason, authorizationId}`
-- `POST /authorizations/{id}/capture`, `POST /authorizations/{id}/release`
-- `GET /budgets?ownerType=&ownerId=` and `GET /authorizations?cardId=`
-- `POST /demo/reset`: reseeds the demo data.
-- Errors via Spring `ProblemDetail`.
+- `POST /authorizations` with `{networkAuthId, cardId, amountMinor, merchantName, mcc}` →
+  `200 {authorizationId, decision, reason}`. A decline is a normal 200 response, not an error.
+- `POST /authorizations/{id}/reverse` → `200` with the updated authorization.
+- `GET /authorizations/{id}` and `GET /teams/{id}` (budget and amount available).
+- Bad input → 400. Unknown card or authorization → 404. The conflicts above → 409.
 
-### Tests
-- Unit tests for the policy-check ordering.
-- Integration tests with **Testcontainers Postgres**:
-  - 50 parallel swipes against a budget that fits N → exactly N approved, remaining = 0 (or the exact residual).
-  - Same `network_auth_id` sent concurrently → one hold.
-  - Capture partial → difference released. Release → full restore. Double capture → no double release.
-  - Team budget exhausted while the employee limit is fine → `TEAM_BUDGET` and the employee budget is unchanged.
-  - Naive mode test showing approvals > limit (documents the bug the design prevents).
+SQL goes through JdbcTemplate, so the queries that make this safe are visible in the code and on camera.
 
-### Demo + deliverables
-- `docker compose up` (Postgres + app) and `./mvnw spring-boot:run` as an alternative.
-- `scripts/demo.sh`: reset → fire 50 concurrent swipes (e.g. `xargs -P`) at a ₹10,000 team budget
-  with ₹1,000 swipes → print approved count and remaining. Run naive vs safe.
-- Simple latency print (p50/p99 from the load script).
-- `README.md` (run, API, design summary), `WRITEUP.md` (1 page), and a video script outline.
-- AI usage is logged as we go (what Claude did, what Ayush reviewed or changed) for the write-up.
+## 6. Tests (real Postgres via Testcontainers)
+1. 50 parallel ₹1,000 swipes on a ₹10,000 budget → exactly 10 approved, 40 `BUDGET_EXCEEDED`,
+   ₹0 available.
+2. 10 parallel copies of the same request → one row, budget reduced once, identical responses.
+3. Same `networkAuthId` with a different amount → 409.
+4. Frozen card, blocked category, over-limit amount → the right reason, budget unchanged.
+5. A reversal restores the budget. A second reversal changes nothing. Reversing a decline → 409.
+6. Race demo, kept out of the default test run: a deliberately naive read-then-write version approves
+   more than 10 swipes under the same load. This exists only in test code. The app has no unsafe path.
 
-## 6. Left to the builder
-- Package layout, JdbcTemplate vs Spring Data (lean: **JdbcTemplate** so the SQL is visible on camera).
-- Exact seed data values, demo script mechanics, logging format.
-- Whether the app also runs in Docker or only Postgres does (lean: both via compose).
+## 7. Running it and deliverables
+- `docker compose up --build` starts Postgres and the app on port 8080 with seeded demo data: a ₹10,000
+  team, several active cards, a frozen card and one blocked category.
+- `./mvnw test` runs the tests (needs Docker).
+- `scripts/demo.sh` resets the demo data, fires 50 concurrent swipes, and prints the approved and
+  declined counts and the final available budget.
+- `README.md` (how to run, the API, the design in brief), `WRITEUP.md` (one page max), and short notes
+  on how AI tools were used, kept while building.
+
+## 8. Left to the builder
+Package layout, migration tool (leaning Flyway), ID type, versions, exact seed values, error body
+format, and how the demo script works.
