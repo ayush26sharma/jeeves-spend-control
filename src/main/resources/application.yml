@@ -21,3 +21,7 @@ spend:
     max-attempts: 5      # attempts 1–5 in the window go on to the other rules
     freeze-at: 10        # attempts 6–9 are declined; the 10th freezes the card
     window: 60s
+  alerts:                # webhook delivery from the outbox
+    webhook-url: http://localhost:9000/alerts
+    poll-interval: 1s
+    backoff-cap: 60s     # retries wait 1 s, 2 s, 4 s ... up to this

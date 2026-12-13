@@ -33,3 +33,6 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - One swipe crossing both thresholds raises both.
 
   Alerts are written in the swipe's own transaction, with a unique key per event.
+- **Task 7, alert delivery.** Test first: a unit test for the backoff (including an overflow guard), then a delivery test against a JDK test receiver switched to answer 503.
+  - The alert stayed pending with rising attempts, then arrived once the receiver recovered, processed once by its Idempotency-Key.
+  - The full suite of 34 tests runs in about 13 s.
