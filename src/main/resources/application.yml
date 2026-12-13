@@ -15,3 +15,9 @@ spring:
   mvc:
     problemdetails:
       enabled: true                # RFC 9457 error bodies
+
+spend:
+  velocity:              # card-testing defense, per card
+    max-attempts: 5      # attempts 1–5 in the window go on to the other rules
+    freeze-at: 10        # attempts 6–9 are declined; the 10th freezes the card
+    window: 60s

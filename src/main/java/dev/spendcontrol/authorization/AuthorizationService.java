@@ -6,6 +6,8 @@ import static dev.spendcontrol.authorization.DeclineReason.CATEGORY_BLOCKED;
 import static dev.spendcontrol.authorization.DeclineReason.OVER_TRANSACTION_LIMIT;
 import static dev.spendcontrol.authorization.DeclineReason.SYSTEM_ERROR;
 import static dev.spendcontrol.authorization.DeclineReason.UNKNOWN_CARD;
+import static dev.spendcontrol.authorization.DeclineReason.VELOCITY_FREEZE;
+import static dev.spendcontrol.authorization.DeclineReason.VELOCITY_LIMIT;
 
 import java.util.Optional;
 
@@ -13,6 +15,7 @@ import dev.spendcontrol.budget.TeamRepository;
 import dev.spendcontrol.card.Card;
 import dev.spendcontrol.card.CardRepository;
 import dev.spendcontrol.card.CardStatus;
+import dev.spendcontrol.card.VelocityProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -34,12 +37,15 @@ public class AuthorizationService {
 
 	private final TeamRepository teams;
 
+	private final VelocityProperties velocity;
+
 	public AuthorizationService(TransactionTemplate tx, AuthorizationRepository authorizations, CardRepository cards,
-			TeamRepository teams) {
+			TeamRepository teams, VelocityProperties velocity) {
 		this.tx = tx;
 		this.authorizations = authorizations;
 		this.cards = cards;
 		this.teams = teams;
+		this.velocity = velocity;
 	}
 
 	/**
@@ -101,6 +107,15 @@ public class AuthorizationService {
 	private DeclineReason brokenRule(Card card, SwipeRequest req) {
 		if (card.status() == CardStatus.FROZEN) {
 			return CARD_FROZEN;
+		}
+		// Card testing: count this attempt with the card's recent ones. Exact, because we hold the card's lock.
+		int attempt = authorizations.attemptsInWindow(card.id(), velocity.window()) + 1;
+		if (attempt >= velocity.freezeAt()) {
+			cards.freeze(card.id());
+			return VELOCITY_FREEZE;
+		}
+		if (attempt > velocity.maxAttempts()) {
+			return VELOCITY_LIMIT;
 		}
 		if (teams.blocksCategory(card.teamId(), req.mcc())) {
 			return CATEGORY_BLOCKED;

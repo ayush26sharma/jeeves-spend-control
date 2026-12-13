@@ -72,6 +72,10 @@ public class TestData {
 		return IntStream.range(0, count).mapToObj(i -> card(teamId)).toList();
 	}
 
+	public String cardStatus(long cardId) {
+		return jdbc.sql("SELECT status FROM cards WHERE id = :id").param("id", cardId).query(String.class).single();
+	}
+
 	public void blockCategory(long teamId, String mcc) {
 		jdbc.sql("INSERT INTO blocked_categories (team_id, mcc) VALUES (:teamId, :mcc)")
 			.param("teamId", teamId)

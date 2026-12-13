@@ -24,6 +24,20 @@ public class CardRepository {
 			.optional();
 	}
 
+	public void freeze(long cardId) {
+		jdbc.sql("UPDATE cards SET status = 'FROZEN' WHERE id = :id").param("id", cardId).update();
+	}
+
+	/** Back to ACTIVE, and the attempts that froze the card stop counting. */
+	public Optional<Card> unfreeze(long cardId) {
+		return jdbc.sql("""
+				UPDATE cards SET status = 'ACTIVE', velocity_since = now() WHERE id = :id
+				RETURNING id, team_id, holder_name, status, txn_limit_minor""")
+			.param("id", cardId)
+			.query(CardRepository::toCard)
+			.optional();
+	}
+
 	static Card toCard(ResultSet rs, int rowNum) throws SQLException {
 		return new Card(rs.getLong("id"), rs.getLong("team_id"), rs.getString("holder_name"),
 				CardStatus.valueOf(rs.getString("status")), rs.getLong("txn_limit_minor"));

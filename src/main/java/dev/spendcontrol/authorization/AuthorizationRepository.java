@@ -3,6 +3,7 @@ package dev.spendcontrol.authorization;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 
@@ -43,6 +44,22 @@ public class AuthorizationRepository {
 			.param("status", status.name())
 			.param("reason", (reason != null) ? reason.name() : null, Types.VARCHAR)
 			.update();
+	}
+
+	/**
+	 * This card's stored attempts, approved or declined, in the window and since its last unfreeze. Database time
+	 * only. Exact because the caller holds the card's row lock.
+	 */
+	public int attemptsInWindow(long cardId, Duration window) {
+		return jdbc.sql("""
+				SELECT count(*) FROM authorizations a JOIN cards c ON c.id = a.card_id
+				WHERE a.card_id = :cardId
+				  AND a.created_at > now() - interval '1 second' * :windowSeconds
+				  AND (c.velocity_since IS NULL OR a.created_at > c.velocity_since)""")
+			.param("cardId", cardId)
+			.param("windowSeconds", window.toSeconds())
+			.query(Integer.class)
+			.single();
 	}
 
 	/** Flips APPROVED to REVERSED, once. Empty when the row is not APPROVED: already reversed, declined or unknown. */
