@@ -1,6 +1,6 @@
 # Card Spend-Control Engine — Design
 
-Date: 2026-12-13 · Author: Ayush Sharma · Status: revised after the 13 Dec spec review, for approval
+Date: 2026-12-13 · Author: Ayush Sharma · Status: revised after the round-2 spec review, for approval
 
 ## 1. What and why
 
@@ -34,8 +34,8 @@ far more.
 
 **Out** (listed as next steps in the write-up)
 - Capture/settlement for a different final amount (tips, hotels), partial reversals, hold expiry.
-- Approvals the network makes on our behalf when we don't answer in time ("stand-in"). A real issuer
-  would book these as holds when the network reports them.
+- Approvals the network makes on our behalf when we don't answer in time ("stand-in"). Recording
+  them would need budgets that can go below zero, which this design forbids.
 - A reversal that arrives before its own authorization.
 - Per-card monthly limits. These use the same pattern: a second conditional update, card row before team row.
 - Monthly budget resets, multiple currencies, real network message formats (ISO 8583), API auth,
@@ -52,11 +52,10 @@ far more.
   write-up says this in one line.
 - Runs locally. Not deployed.
 - This Mac has no JDK or Docker yet. **Step 0 of the build is a timed smoke test, capped at 1 hour:**
-  install JDK 21 and a Docker runtime, then run one Testcontainers Postgres test. The runtime is either
-  Docker Desktop (Testcontainers finds it with no setup) or Colima (needs `DOCKER_HOST`,
-  `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`, `TESTCONTAINERS_HOST_OVERRIDE` and
-  `colima start --network-address`). If the hour runs out, fall back to Homebrew's Postgres for tests
-  and the demo, and ship `docker-compose.yml` only as a convenience for reviewers.
+  install JDK 21 and a Docker runtime, then run one Testcontainers Postgres test. The recommended
+  runtime is Docker Desktop, which Testcontainers finds with no setup. Colima also works but needs
+  three environment variables and a start flag. If the hour runs out, fall back to Homebrew's
+  Postgres for tests and the demo, and ship `docker-compose.yml` only as a convenience for reviewers.
 - Repo: `~/jeeves-spend-control`, pushed to GitHub for the submission.
 - About 1.5 days, including the README, write-up and video.
 
@@ -89,8 +88,8 @@ less code to get wrong.
 ### Authorize a swipe (one transaction)
 Input is validated first: missing fields or `amountMinor ≤ 0` → 400.
 
-1. If `network_auth_id` already exists and has the same card, amount and category, return the stored
-   row. If any of those differ, return 409.
+1. If `network_auth_id` already exists and has the same card, amount and category, return its
+   original decision. If any of those differ, return 409.
 2. Load the card. Unknown card → DECLINED `UNKNOWN_CARD` (answered, not stored).
 3. Check the rules in order. Frozen → `CARD_FROZEN`. Blocked category → `CATEGORY_BLOCKED`.
    Amount over the card's limit → `OVER_TRANSACTION_LIMIT`.
@@ -109,9 +108,9 @@ Every change to `available_minor` happens in the same transaction as the authori
 justifies it, so `budget − available` always equals the sum of APPROVED amounts.
 
 **Why retries are safe.** The authorization row is inserted last, keyed by `network_auth_id`. If two
-copies of the same request race, the second insert fails. Its whole transaction rolls back,
-including any money it reserved, and it returns the first copy's stored row. The duplicate-key
-error has to be caught outside the transaction, because Postgres aborts the transaction on that error.
+copies of the same request race, the second insert fails and its whole transaction rolls back,
+including any money it reserved. It then answers from the first copy's stored row (see "On any
+error" below).
 
 ### Reverse a swipe (one transaction)
 `POST /authorizations/{networkAuthId}/reverse`, keyed by the network's ID because that is what a
@@ -123,51 +122,70 @@ network reversal carries.
    Unknown → 404.
 
 ### Deadline and failures
-- **Deadline.** Waiting for a database connection is capped at 0.5 s
-  (`spring.datasource.hikari.connection-timeout`), and the transaction at 1 s
-  (`spring.transaction.default-timeout`). Every swipe is answered within about 1.5 s, under the
-  ~2 s a card processor typically waits (Stripe Issuing uses 2 s).
-- **Before commit.** Any error or timeout rolls the transaction back, so nothing is reserved, and the
-  answer is DECLINED `SYSTEM_ERROR` (not stored). The decline is explicit because a network that
-  gets no answer may approve the swipe itself.
-- **After commit.** If our answer is lost on the way back, the network decides on its own. The
-  design assumes it then declines and sends a reversal for that `networkAuthId`, which releases the
-  hold. The write-up states this assumption. Stand-in approvals are out of scope (section 2).
+- **Deadline.** Waiting for a database connection is capped at 0.25 s
+  (`spring.datasource.hikari.connection-timeout`, Hikari's minimum), and the transaction at 1 s
+  (`spring.transaction.default-timeout`). Including the lookup below, every swipe is answered within
+  about 1.5 s, under the ~2 s a card processor typically waits (Stripe Issuing uses 2 s). Test 8
+  proves it.
+- **On any error.** The transaction rolls back. The error is caught outside the transaction, because
+  Postgres aborts a transaction after an error. The answer then comes from the stored row for that
+  `networkAuthId`, handled like step 1. If no row exists, the answer is DECLINED `SYSTEM_ERROR` (not
+  stored). The decline is explicit because a network that gets no answer may approve the swipe
+  itself. This one rule covers duplicate retries, timeouts, and a commit whose outcome is unknown:
+  if that commit actually landed, the row is found and its decision is returned.
+- **What's left.** If that lookup also fails, a committed hold can be left behind while we answer
+  DECLINED. Hold expiry (a next step) is the backstop. If our answer is lost on the way back, the
+  network decides on its own. The design assumes it then declines and sends a reversal for that
+  `networkAuthId`. The write-up states both.
+- **Deadlocks.** A retry racing its own reversal takes the authorization and team rows in opposite
+  orders and can deadlock. Postgres aborts one side. An aborted retry answers from the stored row,
+  and an aborted reversal returns an error that the network re-sends. Rare, and safe either way.
 
 ### API
 - `POST /authorizations` with `{networkAuthId, cardId, amountMinor, merchantName, mcc}` →
-  `200 {networkAuthId, status, reason}`. The authorize endpoint always answers APPROVED or DECLINED,
-  except for bad input (400) or a reused `networkAuthId` with different details (409).
+  `200 {networkAuthId, decision, reason}`, where `decision` is APPROVED or DECLINED. A replay returns
+  the original decision, even if the hold was later reversed. The only other answers are 400 for bad
+  input and 409 for a reused `networkAuthId` with different details.
 - `POST /authorizations/{networkAuthId}/reverse` → `200` with the updated authorization.
-- `GET /authorizations/{networkAuthId}`.
+- `GET /authorizations/{networkAuthId}` → the stored row, including its current status.
 - `GET /teams/{id}` → `{budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
-  amounts, so anyone can check `budget − available = held`.
+  amounts. All three come from one SQL statement, so they share one snapshot and
+  `budget − available = held` can be checked at any moment.
 
 SQL goes through JdbcTemplate, so the queries that make this safe are visible in the code and on camera.
 
 ## 6. Tests (real Postgres via Testcontainers, all in the default run)
+Tests 1–7 use a `local` profile: a pool of 50 connections and 5 s timeouts, so the results don't
+depend on machine speed. Test 8 uses the production settings above.
+
 1. 50 ₹1,000 swipes released together from a start gate, on a ₹10,000 budget → exactly 10 approved,
    40 `BUDGET_EXCEEDED`, ₹0 available.
 2. 10 parallel copies of the same request → one row, budget reduced once, identical responses.
 3. Same `networkAuthId` with a different amount → 409. `amountMinor` of 0 or below → 400.
 4. Frozen card, blocked category, over-limit amount, unknown card → the right reason, budget unchanged.
 5. A reversal restores the budget. A second reversal changes nothing. Reversing a decline → 409.
+   Replaying the reversed authorization still returns APPROVED.
 6. **Naive race, forced.** A read-then-write version where every swipe reads the balance, waits at a
    barrier until all have read, then writes the balance it computed (`SET available_minor = :computed`).
    It approves all 50 on the ₹10,000 budget, and `budget − available` no longer matches the approved
    total. The write is absolute on purpose: a relative decrement would hit the CHECK constraint and
    error instead of overspending. This is test code only. The app has no unsafe path.
-7. **Mixed load.** A random mix of new swipes, duplicate retries and reversals runs in parallel. Then
-   `budget − available = Σ APPROVED amounts` and `available ≥ 0`.
+7. **Mixed load.** A random mix of new swipes, duplicate retries and reversals runs in parallel while
+   a reader polls `GET /teams`. Every poll, and the final state, satisfy `budget − available = held`
+   and `available ≥ 0`. Individual requests may fail (a deadlock, for example), so the check is on the
+   totals, not on each request.
+8. **Deadline.** With the production settings, hold the team row from a second connection, then swipe.
+   Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged.
 
 ## 7. Running it and deliverables
-- `docker compose up --build` starts Postgres and the app on port 8080 with seeded demo data: a ₹10,000
-  team, several active cards, a frozen card and one blocked category.
+- `docker compose up --build` starts Postgres and the app (with the `local` profile) on port 8080,
+  with seeded demo data: a ₹10,000 team, several active cards, a frozen card and one blocked category.
 - `./mvnw test` runs the tests (needs a Docker runtime).
 - `scripts/demo.sh` resets the demo data and fires 50 concurrent swipes. It prints the approved and
   declined counts, the final available budget, the `budget − available = held` check, and swipes per
-  second. Run with a large budget and ~2,000 swipes, it gives the per-team throughput number for the
-  write-up.
+  second. Run with a large budget and ~2,000 swipes (still 50 at a time), it gives the per-team
+  throughput number for the write-up. The write-up names the machine it ran on, since disk speed
+  sets that cap.
 - Video: test 6 is the "before" shot, then `demo.sh` against the real API is the "after".
 - `README.md` (how to run, the API, the design in brief), `WRITEUP.md` (one page max), and short notes
   on how AI tools were used, kept while building.
