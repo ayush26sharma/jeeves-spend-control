@@ -151,7 +151,8 @@ stored row (see "On any error" below).
 - **Attempts, not approvals.** Card testing is mostly declined swipes, so declines count too. Replays
   of the same `networkAuthId` return at step 1 and don't count.
 - **Unfreeze.** `POST /cards/{id}/unfreeze` sets the card back to ACTIVE and sets `velocity_since`
-  to now, so the burst that froze it no longer counts.
+  to the clock time once it holds the card's lock. The burst that froze the card no longer counts,
+  including swipes still holding the card when the unfreeze arrived.
 - Limits are configuration (`spend.velocity.max-attempts=5`, `freeze-at=10`, `window=60s`). The
   write-up covers the trade-off: tighter limits catch attacks sooner but also block legitimate bursts,
   such as several subscription renewals at once.
@@ -186,11 +187,15 @@ stored row (see "On any error" below).
 ### Reverse a swipe (one transaction)
 `POST /authorizations/{networkAuthId}/reverse`, keyed by the network's ID because that is what a
 network reversal carries.
-1. `UPDATE authorizations SET status = 'REVERSED' WHERE network_auth_id = :id AND status = 'APPROVED'`,
-   returning the team and the amount.
-2. If a row changed, add the amount back to the team's `available_minor` and commit.
-3. If no row changed: already REVERSED → return it unchanged, so a retry is safe. DECLINED → 409.
-   Unknown → 404.
+1. Look up the row. Unknown → 404. DECLINED → 409.
+2. `UPDATE authorizations SET status = 'REVERSED' WHERE network_auth_id = :id AND status = 'APPROVED'`,
+   returning the team and the amount. If a row changed, add the amount back to the team's
+   `available_minor`.
+3. Return the row, now REVERSED. If it was already REVERSED, it comes back unchanged, so a retry is safe.
+
+The lookup comes first on purpose. Each statement sees what was committed before it started, so once
+the lookup sees the row, the UPDATE is sure to see it too. Updating first could miss a swipe that
+commits between the two statements, and answer 200 without releasing anything.
 
 ### Deadline and failures
 - **Deadline.** Waiting for a database connection is capped at 0.25 s
@@ -224,7 +229,7 @@ network reversal carries.
   input and 409 for a reused `networkAuthId` with different details.
 - `POST /authorizations/{networkAuthId}/reverse` → `200` with the updated authorization.
 - `GET /authorizations/{networkAuthId}` → the stored row, including its current status.
-- `GET /teams/{id}` → `{budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
+- `GET /teams/{id}` → `{id, name, budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
   amounts. All three come from one SQL statement, so they share one snapshot and
   `budget − available = held` can be checked at any moment.
 - `POST /cards/{id}/unfreeze` → `200` with the card.

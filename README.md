@@ -25,9 +25,9 @@ You need Docker and JDK 21. To reset the demo data, run `docker compose down -v`
 | `POST /authorizations` `{networkAuthId, cardId, amountMinor, merchantName, mcc}` | `200 {networkAuthId, decision, reason}`. Also `400` for bad input, and `409` for a reused `networkAuthId` with different details. |
 | `POST /authorizations/{networkAuthId}/reverse` | `200` with the authorization. It is safe to repeat. A decline gives `409`. |
 | `GET /authorizations/{networkAuthId}` | The stored authorization, with its current status. |
-| `GET /teams/{id}` | `{budgetMinor, availableMinor, heldMinor}`, all read in one SQL statement. |
+| `GET /teams/{id}` | `{id, name, budgetMinor, availableMinor, heldMinor}`, all read in one SQL statement. |
 | `POST /cards/{id}/unfreeze` | `200` with the card. |
-| `GET /alerts` | Each alert, with its attempts, last error and delivery time. |
+| `GET /alerts` | Each alert, with its failed attempts, last error and delivery time. |
 
 Amounts are whole paise: `100000` is ₹1,000. Unknown ids get `404`, and errors use RFC 9457 problem bodies.
 
@@ -70,7 +70,7 @@ The full design and its reasoning are in
   - A `CHECK (available_minor BETWEEN 0 AND budget_minor)` in the schema backs this up.
 - **Safe retries.** The authorization row is keyed by the network's id and inserted last.
   - A copy that races its original fails at that insert, and its whole transaction rolls back, money included.
-  - It then answers from the stored row. A replay always gets the original decision.
+  - It then answers from the stored row. A replay of a stored swipe always gets the original decision.
 - **One error rule, inside the deadline.** Any failure rolls back and is caught outside the transaction.
   - The answer then comes from the stored row if there is one. Otherwise it is an explicit `DECLINED SYSTEM_ERROR`, because a network that gets no answer may approve the swipe itself.
   - Waits are capped: 250 ms for a connection, 300 ms per row lock (Postgres `lock_timeout`), and 1 s for the transaction. A swipe stuck behind held rows is answered `SYSTEM_ERROR` in 0.3–0.6 s (test 8).
@@ -83,8 +83,9 @@ The full design and its reasoning are in
   - A scheduled sender posts each alert with an `Idempotency-Key`. On failure it retries after 1 s, 2 s, 4 s and so on, up to 60 s, with no transaction open during the HTTP call. The demo's `local` profile caps the wait at 1 s, so attempts climb about once a second on camera.
   - Delivery is at least once, and the receiver's dedupe makes it effectively once.
 
-**Measured:** 1,023 swipes/s through a single team row (2,000 swipes, 50 in flight), on an Apple M5 with 16 GB
-RAM running Docker Desktop. That is this design's per-team ceiling; different teams don't contend.
+**Measured:** 1,600–2,000 swipes/s through a single team row (2,000 swipes, 50 in flight), on an otherwise idle
+Apple M5 with 16 GB RAM running Docker Desktop. That is this design's per-team ceiling; different teams don't
+contend. Other heavy Docker work on the same machine brought it down to about 1,000.
 
 ## Tests
 
@@ -92,17 +93,17 @@ RAM running Docker Desktop. That is this design's per-team ceiling; different te
 |---|---|---|
 | 1 | 50 × ₹1,000 at once on ₹10,000 → exactly 10 approved, ₹0 left | `BudgetRaceTest` |
 | 6 | The naive read-then-write approves all 50 (test code only) | `BudgetRaceTest` |
-| 2 | 10 parallel copies of one swipe → one row, charged once | `DuplicateSwipeTest` |
-| 3 | 409 on a reused id; 400 on amounts ≤ 0 or `10.5`, and on bad fields | `SwipeApiTest` |
+| 2 | 10 parallel copies of one swipe → one row, charged once, alerted once | `DuplicateSwipeTest` |
+| 3 | 409 on a reused id with a different amount, card or category; 400 on amounts ≤ 0 or `10.5`, a malformed id, and bad fields | `SwipeApiTest` |
 | 4 | Frozen card, blocked category, over-limit, unknown card | `PolicyDeclineTest` |
 | 5 | Reversal restores the budget, is idempotent, keeps replays APPROVED | `ReversalTest` |
 | 7 | Swipes, retries and reversals in parallel: `budget − available = held` in every snapshot | `MixedLoadTest` |
 | 8 | Production settings: a swipe stuck on held rows is answered `SYSTEM_ERROR` in < 1.5 s | `DeadlineTest` |
-| 9 | 30 swipes on one card → 5 / 4 / 1 / 20, one card-frozen alert, unfreeze works. Swipes in flight during an unfreeze still count. | `CardTestingTest` |
+| 9 | 30 swipes on one card → 5 / 4 / 1 / 20, one card-frozen alert, unfreeze works. Only the last 60 s count, and an unfreeze resets the count correctly even while swipes still hold the card. | `CardTestingTest` |
 | 10 | One 80% and one 100% alert per budget, even after re-crossing | `BudgetAlertsTest`, `BudgetThresholdsTest` |
-| 11 | Alerts retry while the receiver fails and arrive once it recovers | `AlertDeliveryTest`, `AlertBackoffTest` |
+| 11 | Alerts retry while the receiver fails, then arrive once with the expected payload | `AlertDeliveryTest`, `AlertBackoffTest` |
 
-`SchemaTest` checks the schema's own guards. All 36 tests (30 against real Postgres, 6 plain unit tests) run in
+`SchemaTest` checks the schema's own guards. All 39 tests (33 against real Postgres, 6 plain unit tests) run in
 about 15 s.
 
 ## More

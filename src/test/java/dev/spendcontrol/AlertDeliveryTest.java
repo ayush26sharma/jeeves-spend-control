@@ -9,6 +9,7 @@ import java.util.Map;
 
 import dev.spendcontrol.authorization.AuthorizationService;
 import org.junit.jupiter.api.Test;
+import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /** Spec test 11: an alert raised while the receiver is failing waits, retries, and arrives once it recovers. */
@@ -18,7 +19,7 @@ class AlertDeliveryTest extends IntegrationTest {
 	AuthorizationService service;
 
 	@Test
-	void alertSurvivesAReceiverOutage() {
+	void alertSurvivesAReceiverOutage() throws Exception {
 		long team = data.team(100_000);
 		String key = "BUDGET_80:" + team;
 		TestAlertReceiver.setDown(true);
@@ -37,6 +38,9 @@ class AlertDeliveryTest extends IntegrationTest {
 
 			assertThat(TestAlertReceiver.received(key)).isGreaterThanOrEqualTo(1);
 			assertThat(TestAlertReceiver.processed(key)).isEqualTo(1);
+			JSONAssert.assertEquals("""
+					{"type": "BUDGET_80", "teamId": %d, "thresholdPercent": 80, "budgetMinor": 100000,
+					 "availableMinor": 20000}""".formatted(team), TestAlertReceiver.body(key), false);
 		}
 		finally {
 			TestAlertReceiver.setDown(false);

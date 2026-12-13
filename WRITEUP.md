@@ -17,12 +17,12 @@ One Postgres transaction per swipe:
 - **Card testing.** Lock the card row first, so swipes can't deadlock each other, and count its attempts in 60 s: 6–9 are declined, the 10th freezes it.
 - **Alerts.** An outbox row with a unique key, written in the swipe's transaction. A sender posts it with an `Idempotency-Key` and retries with backoff.
 
-36 tests (30 on real Postgres) include a forced race, a 300-operation mixed load and a deadline test.
+39 tests (33 on real Postgres) include a forced race, a 300-operation mixed load and a deadline test.
 
 ## Trade-offs
 
-- **Throughput.** The row lock caps one budget at 1,023 swipes/s (Apple M5, 16 GB, Docker Desktop); teams don't contend. Hotter budgets need Redis check-and-decrement (two sources of truth) or one writer per budget (more infrastructure).
-- **Deadline.** 250 ms per connection wait, 300 ms per lock wait, 1 s per transaction: a swipe stuck on locks is answered in under 0.7 s, though a fully stalled database can delay it. Spring enforces transaction timeouts per statement, in whole seconds; without the lock cap, a two-lock wait took 1.63 s.
+- **Throughput.** The row lock caps one budget at 1,600–2,000 swipes/s (Apple M5, 16 GB, Docker Desktop); teams don't contend. Hotter budgets need Redis check-and-decrement (two sources of truth) or one writer per budget (more infrastructure).
+- **Deadline.** 250 ms per connection wait, 300 ms per lock wait, 1 s per transaction: a swipe stuck on locks is answered in under 1.5 s, though a fully stalled database can delay it. Spring enforces transaction timeouts per statement, in whole seconds; without the lock cap, a two-lock wait took 1.63 s.
 - **Velocity limits** can block legitimate bursts (subscription renewals), so they're configuration.
 - **Delivery** is at least once, deduplicated by the receiver; no broker.
 - **Java,** not the listed Go, Python or TypeScript: the brief said use what I know best.

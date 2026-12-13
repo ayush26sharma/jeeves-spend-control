@@ -16,8 +16,9 @@ show_alerts() { curl -s "$BASE/alerts"; echo; }
 # Poll rather than sleep: the JVM caches a stopped container's failed DNS lookup for 10 s.
 wait_for_delivery() {
   for _ in $(seq 20); do
-    body=$(curl -s "$BASE/alerts")
-    [[ "$body" != *'"deliveredAt":null'* ]] && return 0
+    body=$(curl -sf "$BASE/alerts" || true)
+    # Done when there is at least one delivered alert and none still waiting (not on an empty list or an error).
+    [[ "$body" == *'"deliveredAt":"'* && "$body" != *'"deliveredAt":null'* ]] && return 0
     sleep 1
   done
   echo "alerts still undelivered after 20 s" >&2

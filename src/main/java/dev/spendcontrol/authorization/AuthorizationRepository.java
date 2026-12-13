@@ -53,14 +53,15 @@ public class AuthorizationRepository {
 	}
 
 	/**
-	 * This card's stored attempts, approved or declined, in the window and since its last unfreeze. Database time
-	 * only. Exact because the caller holds the card's row lock.
+	 * This card's stored attempts, approved or declined, in the window and since its last unfreeze. One clock
+	 * throughout: the database's clock_timestamp(), the same one that stamps each attempt. Exact because the caller
+	 * holds the card's row lock.
 	 */
 	public int attemptsInWindow(long cardId, Duration window) {
 		return jdbc.sql("""
 				SELECT count(*) FROM authorizations a JOIN cards c ON c.id = a.card_id
 				WHERE a.card_id = :cardId
-				  AND a.created_at > now() - interval '1 second' * :windowSeconds
+				  AND a.created_at > clock_timestamp() - interval '1 second' * :windowSeconds
 				  AND (c.velocity_since IS NULL OR a.created_at > c.velocity_since)""")
 			.param("cardId", cardId)
 			.param("windowSeconds", window.toSeconds())

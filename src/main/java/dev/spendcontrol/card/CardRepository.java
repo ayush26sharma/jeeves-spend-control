@@ -28,11 +28,17 @@ public class CardRepository {
 		jdbc.sql("UPDATE cards SET status = 'FROZEN' WHERE id = :id").param("id", cardId).update();
 	}
 
-	/** Back to ACTIVE, and the attempts that froze the card stop counting. */
+	/**
+	 * Back to ACTIVE, and the attempts that froze the card stop counting. The subquery takes the card's lock first,
+	 * so the time is read after any swipes still holding the card have finished. A plain UPDATE would compute it
+	 * before waiting for the lock, and those swipes would count against the reactivated card.
+	 */
 	public Optional<Card> unfreeze(long cardId) {
 		return jdbc.sql("""
-				UPDATE cards SET status = 'ACTIVE', velocity_since = now() WHERE id = :id
-				RETURNING id, team_id, holder_name, status, txn_limit_minor""")
+				UPDATE cards c SET status = 'ACTIVE', velocity_since = clock_timestamp()
+				FROM (SELECT id FROM cards WHERE id = :id FOR UPDATE) locked
+				WHERE c.id = locked.id
+				RETURNING c.id, c.team_id, c.holder_name, c.status, c.txn_limit_minor""")
 			.param("id", cardId)
 			.query(CardRepository::toCard)
 			.optional();

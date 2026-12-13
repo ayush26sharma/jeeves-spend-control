@@ -34,12 +34,26 @@ class SwipeApiTest extends IntegrationTest {
 	}
 
 	@Test
-	void reusedIdWithADifferentAmountIs409() {
-		long card = data.card(data.team(1_000_000));
+	void reusedIdWithDifferentDetailsIs409() {
+		long team = data.team(1_000_000);
+		long card = data.card(team);
 		String id = UUID.randomUUID().toString();
 		assertThat(post(swipeJson(id, card, "100000", "5734"))).hasStatusOk();
 
-		assertThat(post(swipeJson(id, card, "200000", "5734"))).hasStatus(HttpStatus.CONFLICT);
+		assertThat(post(swipeJson(id, card, "200000", "5734"))).hasStatus(HttpStatus.CONFLICT); // another amount
+		assertThat(post(swipeJson(id, data.card(team), "100000", "5734"))).hasStatus(HttpStatus.CONFLICT); // card
+		assertThat(post(swipeJson(id, card, "100000", "5812"))).hasStatus(HttpStatus.CONFLICT); // category
+	}
+
+	@Test
+	void networkAuthIdMustBeAPlainToken() {
+		long card = data.card(data.team(1_000_000));
+
+		// A '/' would make the swipe unreachable by /authorizations/{id}/reverse.
+		assertThat(post(swipeJson("acq/2026/001", card, "100000", "5734"))).hasStatus(HttpStatus.BAD_REQUEST);
+		// A line break would break the alert's Idempotency-Key header.
+		assertThat(post(swipeJson("line\\nbreak", card, "100000", "5734"))).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(data.storedRows("acq/2026/001")).isZero();
 	}
 
 	@Test

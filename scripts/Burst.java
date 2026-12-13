@@ -2,6 +2,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -36,7 +37,10 @@ public class Burst {
 		int swipes = Integer.parseInt(args[3]);
 		long amountMinor = Long.parseLong(args[4]);
 
-		HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+		HttpClient http = HttpClient.newBuilder()
+			.version(HttpClient.Version.HTTP_1_1)
+			.connectTimeout(Duration.ofSeconds(5))
+			.build();
 		Map<String, AtomicLong> tally = new ConcurrentHashMap<>();
 		CountDownLatch startGate = new CountDownLatch(1);
 		long started;
@@ -51,6 +55,7 @@ public class Burst {
 					String outcome;
 					try {
 						HttpResponse<String> response = http.send(HttpRequest.newBuilder(endpoint)
+							.timeout(Duration.ofSeconds(5)) // a hung app shows up as errors, not a frozen demo
 							.header("Content-Type", "application/json")
 							.POST(HttpRequest.BodyPublishers.ofString(body))
 							.build(), HttpResponse.BodyHandlers.ofString());

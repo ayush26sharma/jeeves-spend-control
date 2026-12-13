@@ -43,9 +43,18 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - Throughput: 1,023 swipes/s through one team row on an Apple M5.
 
   Every README `curl` was run against a fresh stack.
-- **Task 9, write-up.** Claude Code drafted `WRITEUP.md` from the spec, the measured numbers and this log. It took three passes to fit 549 words. Ayush rewrites it in his own voice.
+- **Task 9, write-up.** Claude Code drafted `WRITEUP.md` from the spec, the measured numbers and this log. Fitting it into one page (549 words) took three passes.
 - **Code reviews (13 Dec).** Two fresh-context Claude reviewers, one on the core and one on the whole branch, found two races the tests had missed. Both reproduced, each got a test that forces it, and both were fixed:
   - A reversal racing its swipe's commit could answer 200 without releasing money. The test forces it with a statement-level `pg_sleep` trigger.
   - Swipes that started before an unfreeze were never counted toward velocity: 15 approvals against a limit of 5. Fixed by stamping rows with `clock_timestamp()` under the card lock.
 
   The reviewers also caught overclaims in the docs (the deadline, "no deadlocks", the test count) and a 3 s stall in the demo.
+- **PR reviews (14 Dec).** Two reviews of PR #1 were checked against the code before acting. Applied:
+  - an unfreeze now locks the card before taking its timestamp (reproduced first: the next swipe after an unfreeze was frozen again);
+  - `networkAuthId` is limited to a plain token (`acq/2026/001` used to be accepted and was then impossible to reverse);
+  - a replay is answered from the row already read, and a real failure is logged with its stack trace;
+  - tighter tests: the 60 s window, the 409 contract, the webhook payload, and alert rollback for duplicate copies;
+  - the spec's reversal steps now match the code.
+  - throughput re-measured on an idle machine at 1,600–2,000 swipes/s. The earlier 1,023 was measured while review agents were running their own tests in Docker.
+
+  Optional hardening that the design doesn't need was declined.

@@ -85,6 +85,22 @@ public class TestData {
 		return IntStream.range(0, count).mapToObj(i -> card(teamId)).toList();
 	}
 
+	/** Stores {@code count} declined attempts on a card, as if they were made {@code secondsAgo} seconds ago. */
+	public void pastAttempts(long cardId, int count, int secondsAgo) {
+		for (int i = 0; i < count; i++) {
+			jdbc.sql("""
+					INSERT INTO authorizations (network_auth_id, card_id, team_id, amount_minor, merchant_name, mcc,
+					  status, decline_reason, created_at, updated_at)
+					SELECT :id, c.id, c.team_id, 1000, 'Test Merchant', '5734', 'DECLINED', 'CATEGORY_BLOCKED',
+					  now() - interval '1 second' * :ago, now() - interval '1 second' * :ago
+					FROM cards c WHERE c.id = :cardId""")
+				.param("id", UUID.randomUUID().toString())
+				.param("ago", secondsAgo)
+				.param("cardId", cardId)
+				.update();
+		}
+	}
+
 	public String cardStatus(long cardId) {
 		return jdbc.sql("SELECT status FROM cards WHERE id = :id").param("id", cardId).query(String.class).single();
 	}

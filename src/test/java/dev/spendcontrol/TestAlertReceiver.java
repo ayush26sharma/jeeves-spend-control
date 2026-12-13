@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -20,6 +21,8 @@ final class TestAlertReceiver {
 	private static final Map<String, AtomicInteger> received = new ConcurrentHashMap<>();
 
 	private static final Map<String, AtomicInteger> processed = new ConcurrentHashMap<>();
+
+	private static final Map<String, String> bodies = new ConcurrentHashMap<>();
 
 	private static volatile boolean down;
 
@@ -46,16 +49,22 @@ final class TestAlertReceiver {
 		return processed.getOrDefault(key, new AtomicInteger()).get();
 	}
 
+	/** The JSON body of the post that was processed for this key. */
+	static String body(String key) {
+		return bodies.get(key);
+	}
+
 	private static HttpServer start() {
 		try {
 			HttpServer httpServer = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 			httpServer.createContext("/alerts", exchange -> {
-				exchange.getRequestBody().readAllBytes();
+				String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 				int status = 503;
 				if (!down) {
 					String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
 					if (received.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet() == 1) {
 						processed.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
+						bodies.put(key, body);
 					}
 					status = 200;
 				}
