@@ -91,6 +91,13 @@ public class TestData {
 		return new SwipeRequest(UUID.randomUUID().toString(), cardId, amountMinor, "Test Merchant", "5734");
 	}
 
+	/** The JSON body the network would POST for this swipe. */
+	public static String json(SwipeRequest swipe) {
+		return """
+				{"networkAuthId": "%s", "cardId": %d, "amountMinor": %d, "merchantName": "%s", "mcc": "%s"}"""
+			.formatted(swipe.networkAuthId(), swipe.cardId(), swipe.amountMinor(), swipe.merchantName(), swipe.mcc());
+	}
+
 	public int storedRows(String networkAuthId) {
 		return jdbc.sql("SELECT count(*) FROM authorizations WHERE network_auth_id = :id")
 			.param("id", networkAuthId)

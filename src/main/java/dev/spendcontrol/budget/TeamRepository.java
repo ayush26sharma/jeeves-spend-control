@@ -29,6 +29,26 @@ public class TeamRepository {
 			.optional();
 	}
 
+	public void release(long teamId, long amountMinor) {
+		jdbc.sql("UPDATE teams SET available_minor = available_minor + :amount WHERE id = :teamId")
+			.param("amount", amountMinor)
+			.param("teamId", teamId)
+			.update();
+	}
+
+	/** One statement, so all three numbers share one snapshot and budget − available = held can be checked any time. */
+	public Optional<TeamView> view(long teamId) {
+		return jdbc.sql("""
+				SELECT t.id, t.name, t.budget_minor, t.available_minor,
+				       (SELECT coalesce(sum(a.amount_minor), 0) FROM authorizations a
+				         WHERE a.team_id = t.id AND a.status = 'APPROVED') AS held_minor
+				FROM teams t WHERE t.id = :id""")
+			.param("id", teamId)
+			.query((rs, rowNum) -> new TeamView(rs.getLong("id"), rs.getString("name"), rs.getLong("budget_minor"),
+					rs.getLong("available_minor"), rs.getLong("held_minor")))
+			.optional();
+	}
+
 	public boolean blocksCategory(long teamId, String mcc) {
 		return jdbc.sql("SELECT EXISTS (SELECT 1 FROM blocked_categories WHERE team_id = :teamId AND mcc = :mcc)")
 			.param("teamId", teamId)
@@ -39,6 +59,10 @@ public class TeamRepository {
 
 	/** The team's budget and what is left after a reservation. */
 	public record Reservation(long budgetMinor, long availableMinor) {
+	}
+
+	/** {@code heldMinor} is the sum of APPROVED amounts. */
+	public record TeamView(long id, String name, long budgetMinor, long availableMinor, long heldMinor) {
 	}
 
 }

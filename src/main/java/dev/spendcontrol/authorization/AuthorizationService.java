@@ -59,6 +59,23 @@ public class AuthorizationService {
 		return answerFromStoredRow(req);
 	}
 
+	/**
+	 * Spec §5 "Reverse a swipe", keyed by the network's id. Safe to repeat: an already reversed swipe comes back
+	 * unchanged. Unknown → 404; a decline holds no money → 409.
+	 */
+	public StoredAuthorization reverse(String networkAuthId) {
+		return tx.execute(status -> {
+			authorizations.markReversed(networkAuthId)
+				.ifPresent(reversal -> teams.release(reversal.teamId(), reversal.amountMinor()));
+			StoredAuthorization row = authorizations.find(networkAuthId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+			if (row.status() == AuthorizationStatus.DECLINED) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT, "a declined swipe holds no money to reverse");
+			}
+			return row;
+		});
+	}
+
 	/** Steps 1–7 in one transaction. Empty when this networkAuthId is already stored. */
 	private Optional<SwipeResponse> decide(SwipeRequest req) {
 		String id = req.networkAuthId();

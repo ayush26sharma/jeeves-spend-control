@@ -24,3 +24,4 @@ One line per step: what the AI produced, what was checked by hand, and what got 
 - **Task 3, error rule and deadline.**
   - Caught by TDD: the first version of the duplicate test passed before the fix, so it proved nothing. The copies weren't really racing while the connection pool was still filling. The test now holds the card row until all 10 copies queue behind it, and it failed with `DuplicateKeyException` before the fix.
   - Mutation check: with Postgres `lock_timeout` turned off, the two-lock deadline case takes 1.63 s and fails. With it on, the answer comes in about 0.3 s.
+- **Task 4, reversals, reads, mixed load.** Claude Code wrote the reversal tests (including 404s for unknown ids) and a 300-operation mixed-load test first, then the code. While 16 threads ran swipes, duplicates and reversals, a poller read the team continuously, and no snapshot broke `budget − available = held`.

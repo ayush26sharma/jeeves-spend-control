@@ -45,6 +45,21 @@ public class AuthorizationRepository {
 			.update();
 	}
 
+	/** Flips APPROVED to REVERSED, once. Empty when the row is not APPROVED: already reversed, declined or unknown. */
+	public Optional<Reversal> markReversed(String networkAuthId) {
+		return jdbc.sql("""
+				UPDATE authorizations SET status = 'REVERSED', updated_at = now()
+				WHERE network_auth_id = :id AND status = 'APPROVED'
+				RETURNING team_id, amount_minor""")
+			.param("id", networkAuthId)
+			.query((rs, rowNum) -> new Reversal(rs.getLong("team_id"), rs.getLong("amount_minor")))
+			.optional();
+	}
+
+	/** The hold a reversal releases, and the team it goes back to. */
+	public record Reversal(long teamId, long amountMinor) {
+	}
+
 	private static StoredAuthorization toStored(ResultSet rs, int rowNum) throws SQLException {
 		String reason = rs.getString("decline_reason");
 		return new StoredAuthorization(rs.getString("network_auth_id"), rs.getLong("card_id"), rs.getLong("team_id"),
