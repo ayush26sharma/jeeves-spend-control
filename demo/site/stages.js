@@ -763,7 +763,8 @@ function createWebhookStage() {
 
         if (inbox && Array.isArray(inbox.alerts)) {
           const t4In = inbox.alerts.filter((item) => String(item.key).endsWith(':4'));
-          mDups.set('0', 'ok');
+          const dupCount = t4In.length - new Set(t4In.map((item) => item.key)).size;
+          mDups.set(dupCount, dupCount === 0 ? 'ok' : 'bad');
           const headerNode = inboxCol.firstChild;
           if (!t4In.length) {
             inboxCol.replaceChildren(

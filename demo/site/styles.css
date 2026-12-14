@@ -1075,7 +1075,7 @@ button:focus-visible, summary:focus-visible {
 
 .receipt-row {
   display: grid;
-  grid-template-columns: 1.1fr 0.7fr 0.65fr 1.35fr 0.45fr auto;
+  grid-template-columns: 0.9fr 0.55fr 0.65fr 1.35fr 0.45fr 1.75fr;
   gap: 10px;
   align-items: center;
   padding: 8px 10px;

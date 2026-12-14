@@ -1,9 +1,7 @@
 const rupeeFormatter = new Intl.NumberFormat('en-IN');
 const wireListeners = new Set();
-let lastWire = null;
 
 function emitWire(exchange) {
-  lastWire = exchange;
   for (const fn of wireListeners) {
     fn(exchange);
   }
@@ -11,9 +9,6 @@ function emitWire(exchange) {
 
 export function onWire(fn) {
   wireListeners.add(fn);
-  if (lastWire) {
-    fn(lastWire);
-  }
   return () => wireListeners.delete(fn);
 }
 
