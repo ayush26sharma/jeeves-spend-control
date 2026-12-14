@@ -199,7 +199,7 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'ArrowLeft') {
     ev.preventDefault();
     selectStage(currentIndex - 1);
-  } else if (ev.key >= '0' && ev.key <= '6') {
+  } else if (ev.key.length === 1 && ev.key >= '0' && ev.key < String(stages.length)) {
     ev.preventDefault();
     selectStage(Number(ev.key));
   } else if (ev.key === 'r' || ev.key === 'R') {

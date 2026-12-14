@@ -1147,6 +1147,129 @@ function createThroughputStage() {
   };
 }
 
+/* Stage 7 · Architecture: where each guarantee is enforced. Static picture, no requests. */
+const GUARANTEES = [
+  { n: 1, tone: 'ok', name: 'Never over budget', where: 'teams row', how: 'conditional UPDATE, backed by CHECK (available ≥ 0)' },
+  { n: 2, tone: 'violet', name: 'Safe retries', where: 'authorizations', how: "PK = the network's id, inserted last; copies replay" },
+  { n: 3, tone: 'warn', name: 'Stops card testing', where: 'cards row', how: 'card lock held while counting the last 60 s' },
+  { n: 4, tone: 'accent', name: 'Each alert exactly once', where: 'alerts outbox → webhook', how: "UNIQUE event_key in the swipe's tx + Idempotency-Key" },
+  { n: 5, tone: 'bad', name: 'Answers on time', where: 'every wait', how: '250 ms connection · 300 ms lock · 1 s tx, else decline' },
+];
+
+function badge(n, x, y) {
+  const g = GUARANTEES[n - 1];
+  return `<g class="arch-badge tone-${g.tone}"><circle cx="${x}" cy="${y}" r="13"/><text x="${x}" y="${y + 4.5}">${n}</text></g>`;
+}
+
+function table(y, name, line, n) {
+  return `<rect class="arch-table" x="625" y="${y}" width="330" height="78" rx="8"/>
+    <text class="arch-name mono" x="645" y="${y + 32}">${name}</text>
+    <text class="arch-sub mono" x="645" y="${y + 56}">${line}</text>
+    ${badge(n, 930, y + 26)}`;
+}
+
+const ARCH_SVG = `
+<svg class="arch-svg" viewBox="0 0 1000 470" role="img" aria-label="Architecture: card network, stateless app instances, PostgreSQL, customer webhook">
+  <defs>
+    <marker id="arch-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="arch-arrowhead"/>
+    </marker>
+  </defs>
+
+  <rect class="arch-box" x="20" y="150" width="170" height="86" rx="10"/>
+  <text class="arch-title" x="40" y="186">Card network</text>
+  <text class="arch-sub" x="40" y="212">swipes · retries · reversals</text>
+
+  <rect class="arch-ghost" x="266" y="24" width="270" height="296" rx="12"/>
+  <rect class="arch-ghost" x="258" y="32" width="270" height="296" rx="12"/>
+  <rect class="arch-box" x="250" y="40" width="270" height="296" rx="12"/>
+  <text class="arch-title" x="270" y="72">App instances × N</text>
+  <text class="arch-sub" x="270" y="94">stateless · Spring Boot · Java 21</text>
+  <rect class="arch-inner" x="270" y="112" width="230" height="92" rx="8"/>
+  <text class="arch-name" x="288" y="142">Authorizer</text>
+  <text class="arch-sub" x="288" y="166">one short transaction per swipe</text>
+  <text class="arch-sub" x="288" y="188">card lock → team lock, always</text>
+  ${badge(5, 480, 132)}
+  <rect class="arch-inner" x="270" y="222" width="230" height="92" rx="8"/>
+  <text class="arch-name" x="288" y="252">Alert sender</text>
+  <text class="arch-sub" x="288" y="276">polls due alerts, backoff ≤ 60 s</text>
+  <text class="arch-sub" x="288" y="298">no transaction open during HTTP</text>
+
+  <rect class="arch-box" x="270" y="388" width="230" height="64" rx="10"/>
+  <text class="arch-title" x="288" y="416">Customer webhook</text>
+  <text class="arch-sub" x="288" y="438">ignores repeated keys</text>
+  ${badge(4, 480, 404)}
+
+  <rect class="arch-db" x="600" y="14" width="380" height="446" rx="14"/>
+  <text class="arch-title" x="625" y="46">PostgreSQL</text>
+  <text class="arch-sub" x="760" y="46">the single source of truth</text>
+  ${table(64, 'cards', 'FOR UPDATE · count last 60 s', 3)}
+  ${table(156, 'teams', 'UPDATE … WHERE available ≥ amount', 1)}
+  ${table(248, 'authorizations', 'PK network_auth_id · inserted last', 2)}
+  ${table(340, 'alerts  (outbox)', 'UNIQUE event_key · same transaction', 4)}
+
+  <path class="arch-edge" d="M190,193 C225,193 235,158 268,158" marker-end="url(#arch-arrow)"/>
+  <text class="arch-edge-label" x="96" y="262">POST /authorizations</text>
+  <text class="arch-edge-label" x="96" y="280">answer ≤ ~1.5 s</text>
+
+  <path class="arch-edge strong" d="M500,140 C560,140 570,104 623,104" marker-end="url(#arch-arrow)"/>
+  <path class="arch-edge strong" d="M500,158 C560,158 570,195 623,195" marker-end="url(#arch-arrow)"/>
+  <path class="arch-edge strong" d="M500,176 C555,176 575,287 623,287" marker-end="url(#arch-arrow)"/>
+  <path class="arch-edge strong" d="M500,190 C550,196 580,370 623,372" marker-end="url(#arch-arrow)"/>
+  <text class="arch-step" x="540" y="112">① lock</text>
+  <text class="arch-step" x="545" y="170">② reserve</text>
+  <text class="arch-step" x="572" y="246">③ insert</text>
+  <text class="arch-step" x="584" y="338">④ alert</text>
+
+  <path class="arch-edge dashed" d="M623,404 C570,404 560,268 502,268" marker-end="url(#arch-arrow)"/>
+  <text class="arch-edge-label" x="530" y="446">poll due</text>
+  <path class="arch-edge dashed" d="M385,314 L385,386" marker-end="url(#arch-arrow)"/>
+  <text class="arch-edge-label" x="394" y="356">POST + Idempotency-Key</text>
+</svg>`;
+
+function createArchitectureStage() {
+  return {
+    key: '7',
+    title: 'Architecture',
+    kicker: 'Stage 7',
+    teamId: null,
+    render(root) {
+      if (clearWireSub) { clearWireSub(); clearWireSub = null; }
+      const header = el('div', { class: 'stage-header' },
+        el('div', null,
+          el('div', { class: 'stage-kicker', text: 'Stage 7 · Architecture' }),
+          el('h1', { class: 'stage-title', text: 'Where each guarantee lives' }),
+          el('p', {
+            class: 'stage-setup',
+            text: 'Stateless app servers. Every guarantee is a lock, a constraint or a key in Postgres.',
+          }),
+        ),
+      );
+
+      const diagram = el('section', { class: 'arch-frame' });
+      diagram.innerHTML = ARCH_SVG; // static markup, no user data
+
+      const legend = el('section', { class: 'arch-legend' },
+        ...GUARANTEES.map((g) => el('div', { class: 'arch-legend-row' },
+          el('span', { class: `arch-pin tone-${g.tone}`, text: String(g.n) }),
+          el('span', { class: 'arch-legend-name', text: g.name }),
+          el('span', { class: 'arch-legend-where mono', text: g.where }),
+          el('span', { class: 'arch-legend-how', text: g.how }),
+        )),
+      );
+
+      const tradeoff = el('section', { class: 'why-strip' },
+        el('div', { class: 'why-prose' },
+          el('strong', { text: 'Trade-off: ' }),
+          "one team's swipes take turns on its row: about 1,600–2,000 swipes/s per team. Teams never contend; beyond that, partition by team.",
+        ),
+      );
+
+      root.replaceChildren(header, diagram, legend, tradeoff);
+    },
+  };
+}
+
 export const stages = [
   createStoryStage(),
   createRaceStage(),
@@ -1155,4 +1278,5 @@ export const stages = [
   createWebhookStage(),
   createTerminalStage(),
   createThroughputStage(),
+  createArchitectureStage(),
 ];
