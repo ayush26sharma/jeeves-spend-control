@@ -714,3 +714,213 @@ button:focus-visible, summary:focus-visible {
   padding: 28px;
   color: var(--muted);
 }
+
+/* Stage 1-3 visuals */
+.stage-root {
+  padding: 20px 28px 28px;
+}
+
+.stage-header {
+  margin-bottom: 14px;
+}
+
+.metrics-row {
+  margin: 14px 0;
+}
+
+.metric-card {
+  padding: 12px 15px;
+}
+
+.metric-value {
+  font-size: 48px;
+}
+
+.race-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+
+.race-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tile-detail {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.swatch-ok { background: rgba(61, 220, 151, 0.35); border: 1px solid var(--ok); }
+.swatch-bad { background: rgba(255, 107, 94, 0.25); border: 1px solid var(--bad); }
+.swatch-warn { background: rgba(245, 185, 66, 0.28); border: 1px solid var(--warn); }
+.swatch-freeze { background: rgba(255, 107, 94, 0.45); border: 1px solid var(--bad); }
+.swatch-muted { background: rgba(255, 107, 94, 0.12); border: 1px solid rgba(255, 107, 94, 0.4); }
+
+/* Stage 2: Retry storm */
+.retry-layout {
+  display: grid;
+  grid-template-columns: 1.05fr auto 1.15fr;
+  gap: 14px;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 15px 18px;
+}
+
+.retry-copies {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.copy-pill {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.copy-pill.ok {
+  border-color: rgba(61, 220, 151, 0.55);
+  color: var(--ok);
+  background: rgba(61, 220, 151, 0.1);
+}
+
+.converge-arrow {
+  font-family: var(--mono);
+  font-size: 20px;
+  color: var(--accent);
+  padding: 0 4px;
+}
+
+.ledger-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ledger-card.stored {
+  border-color: rgba(122, 162, 255, 0.5);
+}
+
+.conflict-box {
+  margin-top: 8px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: rgba(255, 107, 94, 0.11);
+  border: 1px solid rgba(255, 107, 94, 0.45);
+  color: var(--bad);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* Stage 3: Card testing */
+.cardtest-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 15px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cardtest-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.card-badge.active {
+  background: rgba(61, 220, 151, 0.14);
+  border: 1px solid rgba(61, 220, 151, 0.5);
+  color: var(--ok);
+}
+
+.card-badge.frozen {
+  background: rgba(255, 107, 94, 0.16);
+  border: 1px solid rgba(255, 107, 94, 0.6);
+  color: var(--bad);
+}
+
+.attempt-strip {
+  display: grid;
+  grid-template-columns: repeat(15, 32px);
+  gap: 7px;
+}
+
+.attempt-strip .tile {
+  width: 32px;
+  height: 30px;
+}
+
+.post-unfreeze-pill {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(61, 220, 151, 0.14);
+  border: 1px solid rgba(61, 220, 151, 0.45);
+  color: var(--ok);
+}

@@ -104,9 +104,10 @@ function renderOutboxBar(alerts) {
   const newestFive = alerts.slice(-5).reverse();
   const rows = newestFive.map((a) => {
     const delivered = Boolean(a.deliveredAt);
-    const errSnippet = a.lastError ? a.lastError.replace(/^.*:\s*/, '').slice(0, 26) : '—';
-    return el('div', { class: 'outbox-row' },
-      el('span', { text: `${a.type} · ${a.eventKey} · ${a.attempts}` }),
+    const shortKey = a.eventKey.length > 24 ? `${a.eventKey.slice(0, 22)}…` : a.eventKey;
+    const errSnippet = a.lastError ? a.lastError.replace(/^.*:\s*/, '').slice(0, 22) : '—';
+    return el('div', { class: 'outbox-row', title: a.eventKey },
+      el('span', { text: `${a.type} · ${shortKey} · ${a.attempts}` }),
       el('span', { class: 'muted', text: `· ${errSnippet} ·` }),
       el('span', {
         class: delivered ? 'status-ok' : 'status-warn',
