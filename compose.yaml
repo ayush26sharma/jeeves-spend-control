@@ -1,4 +1,4 @@
-# Local demo stack: Postgres, the app on the local profile, and a webhook receiver that prints each alert once.
+# Local demo stack: Postgres, the app on :8080, a webhook receiver, and the live web console on :3000.
 services:
   postgres:
     image: postgres:17-alpine
@@ -31,3 +31,15 @@ services:
     command: ["python", "-u", "/receiver.py"]
     volumes:
       - ./scripts/alert_receiver.py:/receiver.py:ro
+
+  console:                        # the demo web console: http://localhost:3000
+    build: demo
+    ports:
+      - "3000:3000"
+    environment:
+      DB_PASSWORD: spend            # demo-only database, as above
+    volumes:
+      - ./demo:/demo:ro             # edit the site and refresh; restart the container for Console.java changes
+    depends_on:
+      - app
+      - alert-receiver

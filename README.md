@@ -12,11 +12,24 @@ Java 21 · Spring Boot 4.2 · PostgreSQL 17 · plain SQL through `JdbcClient` ·
 
 | What | Command |
 |---|---|
+| The live demo console | `docker compose up --build`, then open `http://localhost:3000` |
 | The three demos and a throughput run, on a fresh stack | `./scripts/demo.sh` (`PAUSE=1 ./scripts/demo.sh` steps through) |
 | Just the stack: Postgres, the app on :8080, an alert receiver | `docker compose up --build` |
 | All tests, against real Postgres in Docker | `./mvnw test` |
 
 You need Docker and JDK 21. To reset the demo data, run `docker compose down -v`.
+
+## Demo console
+
+`http://localhost:3000` opens an interactive console (`0 Story` plus six live stages, keyboard `←`/`→` or `0`–`6`, `Enter` to run, `R` to reset):
+1. **Budget race** — 50 simultaneous ₹1,000 swipes against Team 1's ₹10,000 budget (`10` approved, `40` `BUDGET_EXCEEDED`, `₹0` left).
+2. **Retry storm** — 10 parallel copies of one `networkAuthId` (`1` stored row, charged once), plus `409` when reused with ₹9,000.
+3. **Card testing** — 30 simultaneous ₹10 probes on Card 52 (`5` approved, `4` `VELOCITY_LIMIT`, `1` `VELOCITY_FREEZE`, `20` `CARD_FROZEN`), admin unfreeze, and recovery swipe.
+4. **Webhook outage** — flip the webhook receiver off (`503`), watch `BUDGET_80` and `BUDGET_100` retry in the outbox, then flip it on for single-delivery recovery.
+5. **Swipe terminal** — one-click policy presets (approved, blocked MCC, over-limit, frozen card, unknown card) with idempotent `Reverse` (`409` on declines).
+6. **Throughput** — 2,000 swipes (50 in flight) through one contended team row, rendered live on a 40×50 canvas wall.
+
+**Reset** restores the seed balances/cards, clears stored authorizations and alerts in one SQL transaction, and switches the webhook receiver back on while clearing its `Idempotency-Key` memory. The console lives in [`demo/`](demo/) outside the service: it talks to the unchanged public API on `:8080` (plus the demo database reset), and [`demo/smoke.sh`](demo/smoke.sh) runs the live end-to-end checks.
 
 ## API
 

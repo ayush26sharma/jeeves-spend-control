@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spend control — live</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="nav-rail" aria-label="Demo stages">
+      <div>
+        <div class="brand">
+          <div class="brand-title">Spend control</div>
+          <div class="brand-sub">Live concurrency console</div>
+        </div>
+        <nav id="nav-list" class="nav-list"></nav>
+      </div>
+      <div class="nav-shortcuts">
+        <span><kbd>←</kbd> <kbd>→</kbd> <kbd>0–6</kbd> stages</span>
+        <span><kbd>Enter</kbd> run</span>
+        <span><kbd>R</kbd> reset</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div id="engine-banner" class="banner" hidden>
+          <span class="dot dot-warn"></span>
+          <span>Engine starting… (the console can't reach the app)</span>
+        </div>
+        <div class="topbar-spacer"></div>
+        <div class="topbar-actions">
+          <div id="reset-toast" class="toast" role="status" aria-live="polite">Back to the seed data</div>
+          <button id="reset-btn" class="btn" type="button" title="Reset seed data and turn webhook up (R)">
+            <span>Reset</span>
+            <kbd>R</kbd>
+          </button>
+        </div>
+      </header>
+      <main id="stage-root" class="stage-root"></main>
+    </div>
+  </div>
+
+  <footer class="system-bar" aria-label="Live system state">
+    <section class="sys-col">
+      <div class="sys-heading">
+        <span id="sys-team-name">Team 1 · Marketing</span>
+      </div>
+      <div id="sys-team-numbers" class="sys-budget-line">Available ₹10,000 of ₹10,000 · Held ₹0 · <span class="check-ok">budget − available = held ✓</span></div>
+      <div class="gauge-track"><div id="sys-team-gauge" class="gauge-fill"></div></div>
+    </section>
+
+    <section class="sys-col">
+      <div class="sys-heading">
+        <span>Alerts outbox</span>
+        <span id="sys-outbox-count" class="mono muted">0 rows</span>
+      </div>
+      <div id="sys-outbox-list" class="outbox-list">
+        <div class="outbox-empty">No alerts yet</div>
+      </div>
+    </section>
+
+    <section class="sys-col">
+      <div class="sys-heading">
+        <span>Webhook receiver</span>
+      </div>
+      <div id="sys-webhook-line" class="sys-budget-line">Webhook ● up · inbox 0</div>
+      <div id="sys-webhook-sub" class="mono muted" style="font-size:11.5px;margin-top:4px;">0 duplicates ignored</div>
+    </section>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
