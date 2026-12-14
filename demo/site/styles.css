@@ -1150,3 +1150,48 @@ button:focus-visible, summary:focus-visible {
   color: var(--muted);
   line-height: 1.55;
 }
+
+/* Stage 7 · Architecture */
+:root { --violet:#b69cff; }
+.arch-frame { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; margin-top: 20px; }
+.arch-svg { display: block; width: 100%; height: auto; max-height: 470px; }
+.arch-svg text { font-family: var(--font); fill: var(--text); }
+.arch-svg .mono { font-family: var(--mono); }
+.arch-box, .arch-inner, .arch-table { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.5; }
+.arch-inner { fill: var(--bg); }
+.arch-ghost { fill: var(--surface-2); stroke: var(--line); opacity: .45; }
+.arch-db { fill: rgba(122,162,255,.05); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 2 0; }
+.arch-table { fill: var(--surface); }
+.arch-title { font-size: 17px; font-weight: 600; }
+.arch-name { font-size: 15px; font-weight: 600; }
+.arch-sub { font-size: 12.5px; fill: var(--muted) !important; }
+.arch-edge { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.arch-edge.strong { stroke: var(--accent); stroke-width: 2; }
+.arch-edge.dashed { stroke-dasharray: 6 5; }
+.arch-arrowhead { fill: var(--muted); }
+.arch-edge-label { font-size: 12px; fill: var(--muted) !important; font-family: var(--mono) !important; }
+.arch-step { font-size: 12px; font-weight: 600; fill: var(--accent) !important; }
+.arch-badge text { font-size: 13px; font-weight: 700; text-anchor: middle; fill: var(--bg) !important; }
+.arch-badge.tone-ok circle, .arch-pin.tone-ok { fill: var(--ok); background: var(--ok); }
+.arch-badge.tone-violet circle, .arch-pin.tone-violet { fill: var(--violet); background: var(--violet); }
+.arch-badge.tone-warn circle, .arch-pin.tone-warn { fill: var(--warn); background: var(--warn); }
+.arch-badge.tone-accent circle, .arch-pin.tone-accent { fill: var(--accent); background: var(--accent); }
+.arch-badge.tone-bad circle, .arch-pin.tone-bad { fill: var(--bad); background: var(--bad); }
+.arch-legend { display: grid; gap: 8px; margin-top: 16px; }
+.arch-legend-row { display: grid; grid-template-columns: 26px 190px 190px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.arch-pin { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--bg); font-weight: 700; font-size: 12px; }
+.arch-legend-name { font-weight: 600; }
+.arch-legend-where { color: var(--muted); font-size: 12.5px; }
+.arch-legend-how { color: var(--text); opacity: .9; }
+@media (max-width: 1300px) { .arch-legend-row { grid-template-columns: 26px 170px minmax(0, 1fr); } .arch-legend-where { display: none; } }
+/* Fit the architecture screen above the system bar at 1440×900 */
+.arch-frame { padding: 10px 16px; margin-top: 14px; }
+.arch-svg { max-height: 360px; }
+.arch-legend { grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.arch-legend-row { grid-template-columns: 22px 150px minmax(0, 1fr); padding: 6px 10px; font-size: 13px; }
+.arch-legend-where { display: none; }
+.stage-root:has(.arch-frame) .why-strip { margin-top: 10px; }
+.arch-svg { max-height: 410px; }
+.arch-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.arch-legend-row { grid-template-columns: 22px minmax(0, 1fr); row-gap: 0; }
+.arch-legend-row .arch-legend-how { grid-column: 2; color: var(--muted); font-size: 12.5px; }
