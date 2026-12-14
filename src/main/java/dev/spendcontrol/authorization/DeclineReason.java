@@ -1,0 +1,8 @@
+package dev.spendcontrol.authorization;
+
+public enum DeclineReason {
+
+	UNKNOWN_CARD, CARD_FROZEN, VELOCITY_LIMIT, VELOCITY_FREEZE, CATEGORY_BLOCKED, OVER_TRANSACTION_LIMIT,
+	BUDGET_EXCEEDED, SYSTEM_ERROR
+
+}

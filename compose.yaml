@@ -1,0 +1,33 @@
+# Local demo stack: Postgres, the app on the local profile, and a webhook receiver that prints each alert once.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: spend
+      POSTGRES_USER: spend
+      POSTGRES_PASSWORD: spend   # demo-only database; its port is not published outside this network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spend -d spend"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/spend
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed   # the seed loads only here
+      SPEND_ALERTS_WEBHOOK_URL: http://alert-receiver:9000/alerts
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  alert-receiver:
+    image: python:3.13-alpine
+    init: true                     # so `docker compose stop` takes effect at once on camera
+    command: ["python", "-u", "/receiver.py"]
+    volumes:
+      - ./scripts/alert_receiver.py:/receiver.py:ro

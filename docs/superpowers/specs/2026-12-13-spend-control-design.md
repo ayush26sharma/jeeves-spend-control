@@ -145,11 +145,14 @@ stored row (see "On any error" below).
   a card-frozen alert, all in the same transaction. After that, the frozen-card rule declines everything.
 - **Why the count is exact.** Step 2 locks the card row, so one card's swipes take turns. Each sees
   the attempts committed before it, and a burst can't slip extra swipes past the limit. Other cards
-  are not affected.
+  are not affected. An attempt's `created_at` is the clock time of its insert, which runs under the
+  card lock. It is not `now()`, the transaction's start. So a swipe that began before an unfreeze but
+  reached the card after it still counts.
 - **Attempts, not approvals.** Card testing is mostly declined swipes, so declines count too. Replays
   of the same `networkAuthId` return at step 1 and don't count.
 - **Unfreeze.** `POST /cards/{id}/unfreeze` sets the card back to ACTIVE and sets `velocity_since`
-  to now, so the burst that froze it no longer counts.
+  to the clock time once it holds the card's lock. The burst that froze the card no longer counts,
+  including swipes still holding the card when the unfreeze arrived.
 - Limits are configuration (`spend.velocity.max-attempts=5`, `freeze-at=10`, `window=60s`). The
   write-up covers the trade-off: tighter limits catch attacks sooner but also block legitimate bursts,
   such as several subscription renewals at once.
@@ -173,18 +176,26 @@ stored row (see "On any error" below).
     60 s, before retrying.
   - No database transaction stays open during the HTTP call.
 - **Guarantee.** Delivery is at least once, made effectively once by the receiver dropping repeats
-  of an `Idempotency-Key`. Repeats can only happen if the app stops between a successful post and
-  marking it delivered. Running several app instances is a next step: claim rows with
+  of an `Idempotency-Key`. A repeat happens whenever the sender can't be sure a post landed:
+  - the app stops after a successful post;
+  - the receiver answers after the 2 s timeout;
+  - marking the alert delivered fails.
+
+  Running several app instances is a next step: claim rows with
   `FOR UPDATE SKIP LOCKED`, while receiver dedupe already makes duplicates harmless.
 
 ### Reverse a swipe (one transaction)
 `POST /authorizations/{networkAuthId}/reverse`, keyed by the network's ID because that is what a
 network reversal carries.
-1. `UPDATE authorizations SET status = 'REVERSED' WHERE network_auth_id = :id AND status = 'APPROVED'`,
-   returning the team and the amount.
-2. If a row changed, add the amount back to the team's `available_minor` and commit.
-3. If no row changed: already REVERSED → return it unchanged, so a retry is safe. DECLINED → 409.
-   Unknown → 404.
+1. Look up the row. Unknown → 404. DECLINED → 409.
+2. `UPDATE authorizations SET status = 'REVERSED' WHERE network_auth_id = :id AND status = 'APPROVED'`,
+   returning the team and the amount. If a row changed, add the amount back to the team's
+   `available_minor`.
+3. Return the row, now REVERSED. If it was already REVERSED, it comes back unchanged, so a retry is safe.
+
+The lookup comes first on purpose. Each statement sees what was committed before it started, so once
+the lookup sees the row, the UPDATE is sure to see it too. Updating first could miss a swipe that
+commits between the two statements, and answer 200 without releasing anything.
 
 ### Deadline and failures
 - **Deadline.** Waiting for a database connection is capped at 0.25 s
@@ -192,9 +203,11 @@ network reversal carries.
   0.3 s (Postgres `lock_timeout`, set on every connection). The transaction is capped at 1 s
   (`spring.transaction.default-timeout`). The lock cap is needed because Spring applies the
   transaction timeout to each statement in whole seconds, rounded up. Without it, a swipe that waited
-  0.6 s for its card would get a fresh second for the team row. Including the lookup below, every
-  swipe is answered within about 1.5 s, under the ~2 s a card processor typically waits (Stripe
-  Issuing uses 2 s). Test 8 proves it.
+  0.6 s for its card would get a fresh second for the team row. Including the lookup below, a swipe
+  stuck behind held rows is answered within about 1.5 s, under the ~2 s a card processor typically
+  waits (Stripe Issuing uses 2 s). Test 8 proves it, measuring 0.3–0.6 s. A database that stops
+  responding altogether can still delay the answer, because that lookup and the commit have no
+  timeout of their own. The network's own timeout and hold expiry cover that case.
 - **On any error.** The transaction rolls back. The error is caught outside the transaction, because
   Postgres aborts a transaction after an error. The answer then comes from the stored row for that
   `networkAuthId`, handled like step 1. If no row exists, the answer is DECLINED `SYSTEM_ERROR` (not
@@ -216,7 +229,7 @@ network reversal carries.
   input and 409 for a reused `networkAuthId` with different details.
 - `POST /authorizations/{networkAuthId}/reverse` → `200` with the updated authorization.
 - `GET /authorizations/{networkAuthId}` → the stored row, including its current status.
-- `GET /teams/{id}` → `{budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
+- `GET /teams/{id}` → `{id, name, budgetMinor, availableMinor, heldMinor}`. `heldMinor` is the sum of APPROVED
   amounts. All three come from one SQL statement, so they share one snapshot and
   `budget − available = held` can be checked at any moment.
 - `POST /cards/{id}/unfreeze` → `200` with the card.
@@ -249,8 +262,9 @@ many cards, one swipe each, so velocity limits don't interfere.
    totals, not on each request.
 8. **Deadline.** With the production settings, hold the team row from a second connection, then swipe.
    Expect DECLINED `SYSTEM_ERROR` in under 1.5 s, no row stored, and the budget unchanged. A second
-   case also holds the card row for 0.6 s, so the swipe waits on two locks. It must also be answered
-   in under 1.5 s; without the lock cap it takes ~1.6 s.
+   case also holds the card row for 0.6 s. With the lock cap the swipe gives up on the card after
+   0.3 s. Without it, the swipe would wait for the card, get a fresh second for the team row, and
+   answer at ~1.6 s. It must also be answered in under 1.5 s.
 9. **Card-testing burst.** 30 simultaneous ₹10 swipes on one card → exactly 5 pass the velocity check,
    4 `VELOCITY_LIMIT`, 1 `VELOCITY_FREEZE`, 20 `CARD_FROZEN`. The card ends FROZEN with exactly one
    card-frozen alert. After an unfreeze, the next swipe is approved.

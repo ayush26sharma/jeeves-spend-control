@@ -1,0 +1,17 @@
+# Tests (all but DeadlineTest) and Docker Compose: roomy timeouts so results don't depend on machine speed.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/spend   # Compose overrides the host; tests get Testcontainers' URL
+    username: spend                               # demo-only database
+    password: spend
+    hikari:
+      maximum-pool-size: 50
+      connection-timeout: 5000
+      connection-init-sql: "SET lock_timeout = '5s'"
+  transaction:
+    default-timeout: 5s
+
+spend:
+  alerts:                # a fast sender, so tests and demos don't wait
+    poll-interval: 100ms
+    backoff-cap: 1s
