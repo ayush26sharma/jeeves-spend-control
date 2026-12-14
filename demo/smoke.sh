@@ -46,6 +46,81 @@ check_receiver() {
   eq "reset turns it up"  "$(rx GET /inbox | grep -o '"up": *[a-z]*' | grep -o '[a-z]*$')" "true"
 }
 
+burst() { curl -sN -X POST "$CONSOLE/burst?$1"; }
+count() { grep -c "$1" || true; }
+team_available() { curl -s "$CONSOLE/api/teams/$1" | grep -o '"availableMinor":[0-9]*' | cut -d: -f2; }
+
+check_console() {
+  echo "console"
+  eq "page served"     "$(curl -s -o /dev/null -w '%{http_code}' $CONSOLE/)" "200"
+  eq "no traversal"    "$(curl -s -o /dev/null -w '%{http_code}' --path-as-is $CONSOLE/../compose.yaml)" "404"
+  eq "api forwarded"   "$(curl -s $CONSOLE/api/teams/1 | grep -o '"name":"[A-Za-z]*"')" '"name":"Marketing"'
+  eq "api 404 kept"    "$(curl -s -o /dev/null -w '%{http_code}' $CONSOLE/api/teams/999999)" "404"
+  eq "receiver fwd"    "$(curl -s $CONSOLE/receiver/inbox | grep -o '"up": *true' | wc -l | tr -d ' ')" "1"
+}
+
+check_bad_input() {
+  echo "bad input"
+  eq "swipes=0"      "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$CONSOLE/burst?firstCard=1&cardCount=1&swipes=0&amount=100")" "400"
+  eq "swipes=99999"  "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$CONSOLE/burst?firstCard=1&cardCount=1&swipes=99999&amount=100")" "400"
+  eq "firstCard=abc" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$CONSOLE/burst?firstCard=abc&cardCount=1&swipes=1&amount=100")" "400"
+  eq "app down: 502" "$(docker compose stop app >/dev/null 2>&1; curl -s -o /dev/null -w '%{http_code}' $CONSOLE/api/teams/1; docker compose start app >/dev/null 2>&1)" "502"
+  for _ in $(seq 60); do curl -sf $APP/teams/1 >/dev/null && break; sleep 1; done
+}
+
+check_race() {
+  echo "race (stage 1)"
+  curl -s -X POST $CONSOLE/reset >/dev/null
+  out=$(burst "firstCard=1&cardCount=50&swipes=50&amount=100000")
+  eq "50 answers"      "$(echo "$out" | count '"i":')" "50"
+  eq "10 approved"     "$(echo "$out" | count '"decision":"APPROVED"')" "10"
+  eq "40 over budget"  "$(echo "$out" | count '"reason":"BUDGET_EXCEEDED"')" "40"
+  eq "nothing left"    "$(team_available 1)" "0"
+  eq "done line"       "$(echo "$out" | tail -1 | count '"done":true')" "1"
+  sleep 2
+  eq "80% and 100% once" "$(curl -s $CONSOLE/api/alerts | grep -o '"eventKey":"BUDGET_[0-9]*:1"' | sort | tr '\n' ' ')" '"eventKey":"BUDGET_100:1" "eventKey":"BUDGET_80:1" '
+}
+
+check_retry() {
+  echo "retry storm (stage 2)"
+  curl -s -X POST $CONSOLE/reset >/dev/null
+  out=$(burst "firstCard=71&cardCount=1&swipes=10&amount=250000&sameId=true")
+  id=$(echo "$out" | head -1 | grep -o '"networkAuthId":"[^"]*"' | cut -d'"' -f4)
+  eq "10 approved answers" "$(echo "$out" | count '"decision":"APPROVED"')" "10"
+  eq "charged once"        "$(team_available 5)" "9750000"
+  eq "one stored row"      "$(sql "SELECT count(*) FROM authorizations WHERE network_auth_id = '$id'")" "1"
+  eq "changed amount: 409" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $CONSOLE/api/authorizations -H 'Content-Type: application/json' -d "{\"networkAuthId\":\"$id\",\"cardId\":71,\"amountMinor\":900000,\"merchantName\":\"Demo Merchant\",\"mcc\":\"5734\"}")" "409"
+}
+
+check_cardtest() {
+  echo "card testing (stage 3)"
+  curl -s -X POST $CONSOLE/reset >/dev/null
+  out=$(burst "firstCard=52&cardCount=1&swipes=30&amount=1000")
+  eq "5 approved"     "$(echo "$out" | count '"decision":"APPROVED"')" "5"
+  eq "4 velocity"     "$(echo "$out" | count '"reason":"VELOCITY_LIMIT"')" "4"
+  eq "1 freeze"       "$(echo "$out" | count '"reason":"VELOCITY_FREEZE"')" "1"
+  eq "20 frozen"      "$(echo "$out" | count '"reason":"CARD_FROZEN"')" "20"
+  sleep 2
+  eq "alert received" "$(curl -s $CONSOLE/receiver/inbox | count 'CARD_FROZEN')" "1"
+  eq "unfreeze"       "$(curl -s -X POST $CONSOLE/api/cards/52/unfreeze | grep -o '"status":"[A-Z]*"')" '"status":"ACTIVE"'
+  eq "swipe works"    "$(burst 'firstCard=52&cardCount=1&swipes=1&amount=1000' | count '"decision":"APPROVED"')" "1"
+}
+
+check_webhook() {
+  echo "webhook outage (stage 4)"
+  curl -s -X POST $CONSOLE/reset >/dev/null
+  curl -s -X POST $CONSOLE/receiver/down >/dev/null
+  out=$(burst "firstCard=61&cardCount=10&swipes=10&amount=200000")
+  eq "10 approved"        "$(echo "$out" | count '"decision":"APPROVED"')" "10"
+  sleep 3
+  eq "retrying with 503"  "$(curl -s $CONSOLE/api/alerts | count 'HTTP 503')" "1"
+  eq "nothing delivered"  "$(curl -s $CONSOLE/receiver/inbox | grep -o '"key"' | wc -l | tr -d ' ')" "0"
+  curl -s -X POST $CONSOLE/receiver/up >/dev/null
+  sleep 3
+  eq "both delivered"     "$(curl -s $CONSOLE/receiver/inbox | grep -o '"key": *"BUDGET_[0-9]*:4"' | wc -l | tr -d ' ')" "2"
+  eq "none pending"       "$(curl -s $CONSOLE/api/alerts | count '"deliveredAt":null')" "0"
+}
+
 checks=("$@"); [[ ${#checks[@]} -eq 0 ]] && checks=($(declare -F | awk '{print $3}' | grep '^check_' ))
 for c in "${checks[@]}"; do "$c"; done
 [[ $fails -eq 0 ]] && echo "ALL GREEN" || { echo "$fails FAILED"; exit 1; }
