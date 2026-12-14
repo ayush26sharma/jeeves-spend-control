@@ -1,4 +1,4 @@
-import { api, receiver, reset, rupees, el } from './lib.js';
+import { api, receiver, reset, rupees, el, onWire } from './lib.js';
 import { stages } from './stages.js';
 
 const navList = document.getElementById('nav-list');
@@ -19,6 +19,7 @@ let currentIndex = 0;
 let toastTimer = null;
 let resetting = false;
 let pollInFlight = false;
+let pollQueued = false;
 
 function buildNav() {
   const buttons = stages.map((stage, idx) =>
@@ -131,7 +132,10 @@ function renderReceiverBar(inbox) {
 }
 
 async function pollNow() {
-  if (pollInFlight) return;
+  if (pollInFlight) {
+    pollQueued = true;
+    return;
+  }
   pollInFlight = true;
   try {
     const stage = stages[currentIndex];
@@ -168,6 +172,10 @@ async function pollNow() {
     }
   } finally {
     pollInFlight = false;
+    if (pollQueued) {
+      pollQueued = false;
+      pollNow();
+    }
   }
 }
 
@@ -209,4 +217,5 @@ window.addEventListener('keydown', (ev) => {
 
 currentIndex = indexFromHash();
 selectStage(currentIndex, false);
+onWire(() => pollNow());
 setInterval(pollNow, 500);
