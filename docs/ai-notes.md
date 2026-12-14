@@ -58,3 +58,6 @@ One line per step: what the AI produced, what was checked by hand, and what got 
   - throughput re-measured on an idle machine at 1,600–2,000 swipes/s. The earlier 1,023 was measured while review agents were running their own tests in Docker.
 
   Optional hardening that the design doesn't need was declined.
+- **Demo console (14 Dec).** Planned with Claude (design and build plan in `docs/superpowers/`) and built by Antigravity on `demo-console`.
+  - The helper (`demo/Console.java`) runs in its own container on `:3000` outside the service so `src/main/java` and `src/test` stay untouched — no CORS, no demo-only endpoints, and no profile-gated `TRUNCATE` shipped inside the service jar.
+  - Verified with `demo/smoke.sh`, a full 0–6 browser rehearsal at 1440×900 (and 1280×800 layout check), `./scripts/demo.sh`, and all 39 tests.
